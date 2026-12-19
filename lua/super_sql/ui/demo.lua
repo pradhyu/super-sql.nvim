@@ -9,6 +9,7 @@ local conn_api = require("super_sql.api.connections")
 local ws_api = require("super_sql.api.worksheets")
 local grid = require("super_sql.ui.grid")
 local tree = require("super_sql.ui.tree")
+local gutter = require("super_sql.ui.gutter")
 local intellisense = require("super_sql.lsp.intellisense")
 
 local M = {}
@@ -151,12 +152,95 @@ function M.open()
         tables = tables,
       }
     elseif method == "query/execute" then
+      local sql_low = (params.sql or ""):lower()
+      -- Return distinct realistic results depending on which `;`-terminated statement was executed!
+      if sql_low:find("order_pkg") or sql_low:find("dbms_output") then
+        return {
+          statementId = 1,
+          statementType = "plsql",
+          elapsedMs = 3,
+          response = {
+            "PL/SQL procedure successfully completed (3 ms)",
+            "Customer #1 total = $12,500.00",
+          },
+        }
+      elseif sql_low:find("json_value") then
+        return {
+          statementId = 1,
+          statementType = "query",
+          statementSqlId = "7json23ai9k1m",
+          elapsedMs = 2,
+          resultSet = {
+            metadata = {
+              { columnName = "EMPLOYEE_ID", jsonColumnName = "EMPLOYEE_ID", columnTypeName = "NUMBER" },
+              { columnName = "FIRST_NAME", jsonColumnName = "FIRST_NAME", columnTypeName = "VARCHAR2" },
+              { columnName = "ENG_LEVEL", jsonColumnName = "ENG_LEVEL", columnTypeName = "VARCHAR2" },
+              { columnName = "IS_REMOTE", jsonColumnName = "IS_REMOTE", columnTypeName = "VARCHAR2" },
+            },
+            items = {
+              { EMPLOYEE_ID = 100, FIRST_NAME = "Ada", ENG_LEVEL = "L8", IS_REMOTE = "false" },
+              { EMPLOYEE_ID = 101, FIRST_NAME = "Linus", ENG_LEVEL = "L7", IS_REMOTE = "true" },
+              { EMPLOYEE_ID = 102, FIRST_NAME = "Grace", ENG_LEVEL = "L7", IS_REMOTE = "true" },
+            },
+            hasMore = false, offset = 0, limit = 100, count = 3,
+          },
+        }
+      elseif sql_low:find("group by") then
+        return {
+          statementId = 1,
+          statementType = "query",
+          statementSqlId = "5deptagg8x2p4",
+          elapsedMs = 3,
+          resultSet = {
+            metadata = {
+              { columnName = "DEPARTMENT_NAME", jsonColumnName = "DEPARTMENT_NAME", columnTypeName = "VARCHAR2" },
+              { columnName = "HEADCOUNT", jsonColumnName = "HEADCOUNT", columnTypeName = "NUMBER" },
+              { columnName = "AVG_SALARY", jsonColumnName = "AVG_SALARY", columnTypeName = "NUMBER" },
+            },
+            items = {
+              { DEPARTMENT_NAME = "Engineering", HEADCOUNT = 2, AVG_SALARY = 227500 },
+              { DEPARTMENT_NAME = "Data Platform", HEADCOUNT = 1, AVG_SALARY = 205000 },
+              { DEPARTMENT_NAME = "Finance", HEADCOUNT = 1, AVG_SALARY = 175000 },
+              { DEPARTMENT_NAME = "Sales", HEADCOUNT = 1, AVG_SALARY = 165000 },
+            },
+            hasMore = false, offset = 0, limit = 100, count = 4,
+          },
+        }
+      elseif sql_low:find("orders") then
+        local min_t = 0
+        for _, b in ipairs(params.binds or {}) do
+          if b.name == "min_total" then min_t = tonumber(b.value) or 0 end
+        end
+        local all_orders = {
+          { ORDER_ID = 1003, COMPANY_NAME = "Himalaya Cloud Labs", TIER = "ENTERPRISE", ORDER_STATUS = "PENDING", ORDER_TOTAL = 29999.99 },
+          { ORDER_ID = 1001, COMPANY_NAME = "Orbital Dynamics", TIER = "ENTERPRISE", ORDER_STATUS = "PAID", ORDER_TOTAL = 12500.00 },
+          { ORDER_ID = 1002, COMPANY_NAME = "Nordic Analytics AB", TIER = "GOLD", ORDER_STATUS = "SHIPPED", ORDER_TOTAL = 4800.50 },
+        }
+        local filtered = vim.tbl_filter(function(r) return r.ORDER_TOTAL >= min_t end, all_orders)
+        return {
+          statementId = 1,
+          statementType = "query",
+          statementSqlId = "9ord5bind3m7q",
+          elapsedMs = 3,
+          resultSet = {
+            metadata = {
+              { columnName = "ORDER_ID", jsonColumnName = "ORDER_ID", columnTypeName = "NUMBER" },
+              { columnName = "COMPANY_NAME", jsonColumnName = "COMPANY_NAME", columnTypeName = "VARCHAR2" },
+              { columnName = "TIER", jsonColumnName = "TIER", columnTypeName = "VARCHAR2" },
+              { columnName = "ORDER_STATUS", jsonColumnName = "ORDER_STATUS", columnTypeName = "VARCHAR2" },
+              { columnName = "ORDER_TOTAL", jsonColumnName = "ORDER_TOTAL", columnTypeName = "NUMBER" },
+            },
+            items = filtered,
+            hasMore = false, offset = 0, limit = 100, count = #filtered,
+          },
+        }
+      end
       return {
         statementId = 1,
         statementType = "query",
         statementSqlId = "d28vksja0hafz",
         elapsedMs = 4,
-        response = { "DEMO sandbox query executed (4 ms) — run `:SuperSql reload` to switch back to live Oracle daemon" },
+        response = { "DEMO sandbox query executed (4 ms) — run `:SuperSqlReload` for live Oracle daemon" },
         resultSet = {
           metadata = DEMO_META,
           items = DEMO_ROWS,
@@ -195,7 +279,8 @@ function M.open()
   local ws = ws_api.Worksheet.new(ws_buf)
   ws:attach(sess)
   intellisense.attach_buffer(ws_buf)
-  vim.wo[ws_win].winbar = " %#Title#󰆼 [DEMO] Oracle 23ai@DEV_USER%* │ <leader>Qr Run │ <leader>Qt Tables │ <leader>Qk Cols │ <leader>Qe Plan │ <leader>Q? Hub"
+  gutter.attach(ws_buf)
+  vim.wo[ws_win].winbar = " %#Title#󰆼 [DEMO] Oracle 23ai@DEV_USER%* │ ▶ Click/<C-CR>/<leader>or Run │ <leader>ot Tables │ <leader>ok Cols │ <leader>om Menu"
 
   -- Open async left Explorer + bottom Virtual Data Grid immediately!
   tree.open_sidebar(ws_win)

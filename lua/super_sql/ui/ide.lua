@@ -39,14 +39,15 @@ function M.open(conn_id)
   local lines = vim.api.nvim_buf_get_lines(ide_state.worksheet_buf, 0, -1, false)
   if #lines == 1 and lines[1] == "" then
     vim.api.nvim_buf_set_lines(ide_state.worksheet_buf, 0, -1, false, {
-      "-- SuperSql IDE Worksheet │ <leader>Qa Connect │ <leader>Qr Run │ <leader>Qt Tables │ <leader>Qk Cols │ <leader>Q? Hub",
+      "-- SuperSql IDE │ Click ▶ or <C-CR>/<leader>or Run │ <leader>oa Conn │ <leader>ot Tables │ <leader>ok Cols │ <leader>om Menu",
       "SELECT 1 AS ok, SYSTIMESTAMP AS db_time FROM DUAL;",
     })
     vim.bo[ide_state.worksheet_buf].modified = false
   end
 
+  require("super_sql.ui.gutter").attach(ide_state.worksheet_buf)
   vim.wo[ide_state.worksheet_win].winbar =
-    " %#Title#󰆼 SuperSql IDE%* │ [Qa]Conn [Qr]Run [Qt]Tables [Qk]Cols [Qe]Plan [Qh]History [Q?]Hub"
+    " %#Title#󰆼 SuperSql IDE%* │ [oa]Conn [or/<C-CR>]Run [ot]Tables [ok]Cols [oe]Plan [oh]Hist [om]Menu"
 
   -- Open left Schema Explorer sidebar asynchronously
   require("super_sql.ui.tree").open_sidebar(ide_state.worksheet_win)

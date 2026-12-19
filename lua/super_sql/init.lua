@@ -5,6 +5,7 @@ local rpc = require("super_sql.rpc.client")
 local bootstrap = require("super_sql.rpc.bootstrap")
 local state = require("super_sql.core.state")
 local safety = require("super_sql.core.safety")
+local statement = require("super_sql.core.statement")
 local history = require("super_sql.core.history")
 local virtual_fs = require("super_sql.core.virtual_fs")
 local diagnostics = require("super_sql.lsp.diagnostics")
@@ -12,6 +13,7 @@ local intellisense = require("super_sql.lsp.intellisense")
 local conn_api = require("super_sql.api.connections")
 local ws_api = require("super_sql.api.worksheets")
 local grid = require("super_sql.ui.grid")
+local gutter = require("super_sql.ui.gutter")
 local binds_ui = require("super_sql.ui.binds")
 local plan_ui = require("super_sql.ui.plan")
 local statusline = require("super_sql.ui.statusline")
@@ -138,6 +140,7 @@ function M.attach_connection(conn_id, bufnr)
   local ws = ws_api.Worksheet.new(bufnr)
   ws:attach(sess)
   intellisense.attach_buffer(bufnr)
+  gutter.attach(bufnr)
   update_worksheet_winbar(bufnr)
   return sess
 end
@@ -161,11 +164,14 @@ function M.new_worksheet(conn_id)
 end
 
 --- Execute arbitrary SQL string against active session.
-function M.run_sql(sql, bufnr)
+---@param sql string
+---@param bufnr? integer
+---@param stmt_start_line? integer 0-based start line for gutter status feedback
+function M.run_sql(sql, bufnr, stmt_start_line)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
   local sess, ws = resolve_active_session(bufnr)
   if not sess then
-    vim.notify("No Oracle connection attached. Press <leader>Qa to attach.", vim.log.levels.WARN)
+    vim.notify("No Oracle connection attached. Press <leader>oa to attach.", vim.log.levels.WARN)
     return
   end
 
@@ -188,6 +194,9 @@ function M.run_sql(sql, bufnr)
 
   local function dispatch(binds, substs)
     diagnostics.clear(bufnr)
+    if stmt_start_line ~= nil then
+      gutter.set_status(bufnr, stmt_start_line, "running")
+    end
     state.emit("SuperSqlWillExecuteCommand", { worksheet = ws, commandId = "runStatement" })
     sess:execute_query(
       { sql = prep.statementText or sql, binds = binds, substitutions = substs },
@@ -213,10 +222,16 @@ function M.run_sql(sql, bufnr)
           result = err and { data = nil, error = err } or { data = raw_stmt, error = nil },
         })
         if err then
-          local start_line = prep.statementRange and prep.statementRange.start and prep.statementRange.start.line or 0
+          if stmt_start_line ~= nil then
+            gutter.set_status(bufnr, stmt_start_line, "error")
+          end
+          local start_line = stmt_start_line or (prep.statementRange and prep.statementRange.start and prep.statementRange.start.line) or 0
           diagnostics.set_execution_error(bufnr, err, start_line)
           vim.notify((err.errorCode or "ORA") .. ": " .. (err.message or ""), vim.log.levels.ERROR)
           return
+        end
+        if stmt_start_line ~= nil then
+          gutter.set_status(bufnr, stmt_start_line, "ok")
         end
         grid.show(rs, {
           elapsed_ms = raw_stmt and raw_stmt.elapsedMs,
@@ -235,7 +250,7 @@ function M.run_sql(sql, bufnr)
   end
 end
 
---- Run statement at cursor in current worksheet buffer.
+--- Run single `;`-terminated SQL statement (or `/` PL/SQL block) under cursor (SQL Developer style).
 function M.run_statement()
   local bufnr = vim.api.nvim_get_current_buf()
   local sess = resolve_active_session(bufnr)
@@ -250,16 +265,17 @@ function M.run_statement()
     return
   end
 
-  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-  local full_sql = table.concat(lines, "\n")
   local pos = vim.api.nvim_win_get_cursor(0)
-  local prep = sess:prepare_sql(full_sql, { line = pos[1] - 1, character = pos[2] })
-  if not prep or not prep.statementText or prep.statementText == "" then
+  local span = statement.at_line(bufnr, pos[1] - 1)
+  if not span or not span.text or span.text == "" then
     vim.notify("No SQL statement found under cursor", vim.log.levels.WARN)
     return
   end
-  flash_range(bufnr, prep.statementRange)
-  M.run_sql(prep.statementText, bufnr)
+  flash_range(bufnr, {
+    start = { line = span.start_line, character = span.start_col },
+    ["end"] = { line = span.end_line, character = span.end_col },
+  })
+  M.run_sql(span.text, bufnr, span.start_line)
 end
 
 --- Run entire buffer as multi-statement script (auto-routes SQLcl directives when needed).
@@ -551,6 +567,24 @@ function M.setup(user_opts)
   pcall(function()
     require("telescope").load_extension("super_sql")
   end)
+
+  vim.api.nvim_create_autocmd("FileType", {
+    group = vim.api.nvim_create_augroup("SuperSqlGutterAuto", { clear = true }),
+    pattern = { "sql", "plsql", "supersql" },
+    callback = function(ev)
+      gutter.attach(ev.buf)
+    end,
+  })
+
+  -- Attach play gutter to any already-open SQL buffer right away
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(b) then
+      local ft = vim.bo[b].filetype
+      if ft == "sql" or ft == "plsql" or ft == "supersql" then
+        gutter.attach(b)
+      end
+    end
+  end
 
   vim.api.nvim_create_autocmd("VimLeavePre", {
     group = vim.api.nvim_create_augroup("SuperSqlShutdown", { clear = true }),

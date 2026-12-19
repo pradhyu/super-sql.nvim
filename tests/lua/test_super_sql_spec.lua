@@ -269,7 +269,41 @@ test("7. Lua L1 cache coalescing & async blink.cmp provider", function()
   assert_true(completed ~= nil and #completed == 1 and completed[1].label == "order_id", "blink source returned alias column")
 end)
 
-test("8. Live stdio JSON-RPC roundtrip with real bin/supersql-daemon process", function()
+test("8. Pure-Lua statement splitter (;-terminated SQL & /-terminated PL/SQL) & ▶ Play Gutter", function()
+  local statement = require("super_sql.core.statement")
+  local gutter = require("super_sql.ui.gutter")
+  local sample = table.concat({
+    "-- Comment with ; inside",
+    "SELECT q'[a;b]' FROM dual;",
+    "",
+    "SELECT * FROM orders",
+    "WHERE total > 10;",
+    "",
+    "BEGIN",
+    "  DBMS_OUTPUT.PUT_LINE('hi;');",
+    "END;",
+    "/",
+  }, "\n")
+
+  local spans = statement.split_statements(sample)
+  assert_eq(#spans, 3, "three statements split cleanly")
+  assert_eq(spans[1].start_line, 1, "stmt 1 start")
+  assert_eq(spans[2].start_line, 3, "stmt 2 start")
+  assert_eq(spans[3].statement_type, "plsql", "stmt 3 is plsql")
+
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(sample, "\n", { plain = true }))
+  local at_mid = statement.at_line(buf, 4)
+  assert_true(at_mid ~= nil and at_mid.text:find("orders") ~= nil, "cursor on line 5 picks query #2")
+
+  gutter.attach(buf)
+  local ns = vim.api.nvim_get_namespaces()["super_sql_play_gutter"]
+  local marks = vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })
+  assert_eq(#marks, 3, "3 ▶ play gutter signs placed")
+  assert_eq(vim.trim(marks[1][4].sign_text), "▶", "play sign text")
+end)
+
+test("9. Live stdio JSON-RPC roundtrip with real bin/supersql-daemon process", function()
   rpc.set_mock_handler(nil)
   local ping, err = rpc.request_sync("ping", {}, 8000)
   assert_eq(err, nil, "live daemon ping err")

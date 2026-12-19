@@ -1,21 +1,26 @@
 -- =============================================================================
--- super-sql.nvim Interactive Example Worksheet
+-- super-sql.nvim Interactive Example Worksheet (Zero-Shift <leader>o* keys!)
 -- =============================================================================
--- Quick Keys:
---   <leader>Q?  Snacks Action Hub        <leader>Qi  Toggle Snappy SQL IDE
---   <leader>Qa  Pick / Attach DB         <leader>Qo  Toggle Schema Explorer
---   <leader>Qt  Pick Table (preview)     <leader>Qk  Multi-Select Columns (<Tab>)
---   <leader>Qr  Run Statement at Cursor  <leader>Qe  Explain Plan (P=pin, D=diff)
---   <leader>Qh  Search SQL History       <leader>Qd  Open Grid in super-datatables
---   <leader>QI  Send SQL + Error + DDL + Plan to super-harness.nvim
+-- Run Query Under Cursor (ends with `;` or `/`):
+--   Click ▶ in left gutter  |  <C-CR> (SQL Developer!)  |  <leader>or
+--   Jump between queries:   ]q / [q
 --
--- Grid Keys:
---   K  Vertical Record Card    m / =  Two-Row Vertical Diff    A  Aggregates
---   Y  Yank with Headers       ]p     Fetch Next Page          gD DataTables
+-- Quick Keys (all lowercase, zero Shift):
+--   <leader>om  Snacks Action Menu       <leader>oi  Toggle Snappy SQL IDE
+--   <leader>oa  Pick / Attach DB         <leader>oo  Toggle Schema Explorer
+--   <leader>ot  Pick Table (preview)     <leader>ok  Multi-Select Columns (<Tab>)
+--   <leader>or  Run Statement at Cursor  <leader>os  Run Full Script
+--   <leader>oe  Explain Plan (P/D diff)  <leader>oh  Search SQL History
+--   <leader>oc  COMMIT                   <leader>ob  ROLLBACK
+--   <leader>od  Open in super-datatables <leader>op  Push context to super-harness
+--
+-- DataTable Grid Keys (`?` for full cheatsheet):
+--   gA / gB  ASCII ↔ UI Borders   gr / gz / gm  Rainbow / Zebra / Heatmap
+--   s / S    Sort ▲ / ▼ (or click header!)      f / fv / fx / /  Filter
+--   K        Record Card / JSON   m / =  Row Diff    A  Aggregates   gt Export
 -- =============================================================================
 
--- 1. Basic Query + FK Join (place cursor here and press <leader>Qr to run,
---    or press <leader>Qk to multi-select columns from e / d!)
+-- 1. Basic Query + FK Join (click ▶ on SELECT line, or press <C-CR> / <leader>or!)
 SELECT
     e.employee_id,
     e.first_name || ' ' || e.last_name AS full_name,

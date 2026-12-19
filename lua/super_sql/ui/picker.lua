@@ -674,23 +674,23 @@ end
 --- 6. Snappy SQL IDE Action Hub (`<leader>Q?` / `:SuperSql hub`)
 function M.hub()
   local actions_list = {
-    { label = "󰍹  Open Snappy SQL IDE Workspace", cmd = "ide", key = "<leader>Qi" },
-    { label = "󰆼  Pick / Attach Oracle Connection", cmd = "pick connections", key = "<leader>Qa" },
-    { label = "󰓫  Pick Table / View (live columns preview)", cmd = "pick tables", key = "<leader>Qt" },
-    { label = "󰠵  Multi-Select Columns for Active Query", cmd = "pick columns", key = "<leader>Qk" },
-    { label = "󰈞  Find Any Schema Object (PL/SQL, Views, Tables)", cmd = "pick objects", key = "<leader>Qf" },
-    { label = "󰐊  Run SQL Statement Under Cursor", cmd = "run", key = "<leader>Qr" },
-    { label = "󰐌  Run Full Buffer as Script", cmd = "run-script", key = "<leader>QR" },
-    { label = "󰙨  Explain Plan (with :diffsplit baseline)", cmd = "explain", key = "<leader>Qe" },
-    { label = "󰋚  Search SQL Execution History", cmd = "history", key = "<leader>Qh" },
+    { label = "󰍹  Open Snappy SQL IDE Workspace", cmd = "ide", key = "<leader>oi" },
+    { label = "󰆼  Pick / Attach Oracle Connection", cmd = "pick connections", key = "<leader>oa" },
+    { label = "󰓫  Pick Table / View (live columns preview)", cmd = "pick tables", key = "<leader>ot" },
+    { label = "󰠵  Multi-Select Columns for Active Query", cmd = "pick columns", key = "<leader>ok" },
+    { label = "󰈞  Find Any Schema Object (PL/SQL, Views, Tables)", cmd = "pick objects", key = "<leader>of" },
+    { label = "󰐊  Run SQL Statement Under Cursor (ends with ;)", cmd = "run", key = "<C-CR> / <leader>or" },
+    { label = "󰐌  Run Full Buffer as Script", cmd = "run-script", key = "<leader>os" },
+    { label = "󰙨  Explain Plan (with :diffsplit baseline)", cmd = "explain", key = "<leader>oe" },
+    { label = "󰋚  Search SQL Execution History", cmd = "history", key = "<leader>oh" },
     { label = "󰱼  Grep Oracle PL/SQL Source (ALL_SOURCE)", cmd = "search-source", key = ":SuperSql search-source" },
     { label = "󰀨  List & Fix Invalid Objects", cmd = "invalid-objects", key = ":SuperSql invalid-objects" },
     { label = "󰙅  Generate Mermaid ERD from Foreign Keys", cmd = "erd", key = ":SuperSql erd" },
     { label = "󰌆  Encrypted Password Vault Status", cmd = "vault status", key = ":SuperSql vault status" },
     { label = "󰐕  Add New Oracle Connection (Encrypted Vault)", cmd = "connection add", key = ":SuperSql connection add" },
     { label = "󰋺  Import ~/.DBTools/connections.json", cmd = "connection import-dbtools", key = ":SuperSql connection import-dbtools" },
-    { label = "󰓩  Open Active ResultSet in super-datatables.nvim", cmd = "datatables", key = "<leader>Qd" },
-    { label = "󰚩  Send Query / Error / DDL / Plan to super-harness", cmd = "send-agent", key = "<leader>QI" },
+    { label = "󰓩  Open Active ResultSet in super-datatables.nvim", cmd = "datatables", key = "<leader>od" },
+    { label = "󰚩  Send Query / Error / DDL / Plan to super-harness", cmd = "send-agent", key = "<leader>op" },
   }
 
   local function run_item(a)
