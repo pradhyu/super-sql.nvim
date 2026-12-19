@@ -90,6 +90,9 @@ function M.open_table(sess, schema, table_name, obj_type, initial_tab)
     end
 
     vim.bo[buf].filetype = ft or "markdown"
+    if vim.api.nvim_win_is_valid(win) then
+      vim.wo[win].wrap = false
+    end
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, all)
     vim.bo[buf].modifiable = false

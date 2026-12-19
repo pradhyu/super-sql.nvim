@@ -357,6 +357,8 @@ function M.open()
     return {}
   end)
 
+  -- Reset active grid/tree references so the new demo tab gets all 3 panes cleanly
+  state.active_grid = nil
   vim.cmd("tabnew " .. vim.fn.fnameescape(plugin_root() .. "/examples/demo.sql"))
   local ws_buf = vim.api.nvim_get_current_buf()
   local ws_win = vim.api.nvim_get_current_win()

@@ -455,7 +455,9 @@ end
 
 function M.open_sidebar(target_win)
   drawer.target_win = target_win or vim.api.nvim_get_current_win()
-  if drawer.win and vim.api.nvim_win_is_valid(drawer.win) then
+  if drawer.win and vim.api.nvim_win_is_valid(drawer.win)
+    and vim.api.nvim_win_get_tabpage(drawer.win) == vim.api.nvim_get_current_tabpage()
+  then
     M.refresh()
     return drawer.win
   end

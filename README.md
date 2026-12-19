@@ -1,28 +1,63 @@
 # super-sql.nvim
 
-**Oracle SQL Developer & PL/SQL IDE for Neovim** — built on top of Oracle's official [`oracle/sql-developer-vscode`](https://github.com/oracle/sql-developer-vscode) domain model (`@oracle/sql-developer-api` v25.2.0), powered by a fast **Dual-Engine Daemon** (`python-oracledb` Thin Mode + optional `sqlcl`), and designed around idiomatic Neovim primitives (**`neo-tree.nvim`**, **`telescope.nvim`**, **on-demand IntelliSense**, **`super-datatables.nvim`**, and **`super-harness.nvim`**).
+**Oracle SQL Developer & PL/SQL IDE for Neovim** — built on top of Oracle's official [`oracle/sql-developer-vscode`](https://github.com/oracle/sql-developer-vscode) domain model (`@oracle/sql-developer-api` v25.2.0), powered by a fast **Dual-Engine Daemon** (`python-oracledb` Thin Mode + optional `sqlcl`), and designed around **Snacks UI (`snacks.nvim`)**, **zero-blocking async performance**, and zero-Shift **`<leader>o*`** ergonomics.
 
 See [`SPEC.md`](./SPEC.md) for the complete architectural specification.
+
+---
+
+## Screenshots
+
+### 1. Snappy 3-Pane SQL IDE Workspace (`:SuperSql ide` / `<leader>oi`)
+Vivid **Oracle Explorer** (with `PK`/`FK` icons, data types, and left/double/right-click mouse menus), clickable **`▶` Play Button** gutter on every `;`-terminated query (`<C-CR>` / `<leader>or`), and **Multi-Tab Rainbow/Zebra DataTable Results** (`1:EMPLOYEES × │ 2:DEPARTMENTS ×`) at the bottom.
+
+![SuperSql 3-Pane IDE Workspace](./docs/screenshots/01-ide-workspace.png)
+
+### 2. SQL Developer-Style 5-Tab Table Browser (`b` or Double-Click Table)
+Switch seamlessly between **`[1] Columns`**, **`[2] Data`**, **`[3] Constraints`**, **`[4] SQL (DDL)`**, and **`[5] ERD`** using `1`–`5`, `<Tab>`, or mouse clicks.
+
+**Columns & Types (`[1] Columns`)**
+![Table Browser Columns](./docs/screenshots/02-table-browser-columns.png)
+
+**Inline Table Data (`[2] Data` — `SELECT * FROM schema.table`)**
+![Table Browser Inline Data](./docs/screenshots/03-table-browser-data.png)
+
+**Reverse-Engineered Constraints & Indexes (`[3] Constraints`)**
+![Table Browser Constraints and Indexes](./docs/screenshots/04-table-browser-constraints.png)
+
+**Reverse-Engineered Oracle SQL DDL (`[4] SQL (DDL)`)**
+![Table Browser Reverse-Engineered SQL DDL](./docs/screenshots/05-table-browser-ddl.png)
+
+### 3. Snappy `Snacks.picker` Table & Column Pickers (`<leader>ot` / `<leader>ok`)
+Zero-lag async fuzzy table picker backed by Lua L1 stale-while-revalidate caching with live column previews, `<C-c>` drill-to-columns, `<C-g>` open grid, `<C-s>` insert `SELECT`, and `<C-l>` open DDL.
+
+![Snacks Table Picker with Live Preview](./docs/screenshots/06-snacks-table-picker.png)
+
+### 4. Multi-Tab DataTable Viewer & Interactive `?` Cheatsheet
+10-color Rainbow Columns (`gr`), Zebra Row Banding (`gz`), Numeric Quantile Heatmaps (`gm`), ASCII ↔ UI borders (`gA`/`gB`), filters (`f`/`fv`/`fx`/`/`), sorting (`s`/`S` or click header), closable result tabs (`1`–`9`, `x`, click `×`), Vertical Record Card (`K`), Two-Row Diff (`m`/`=`), Aggregates (`A`), and Multi-Style Export (`gt`).
+
+![DataTable Interactive Cheatsheet](./docs/screenshots/07-datatable-cheatsheet.png)
 
 ---
 
 ## Key Capabilities
 
 - **Dual-Engine Oracle Backend**:
-  - **Primary (`python-oracledb` Thin Mode)**: Sub-50ms persistent sessions, zero Oracle Instant Client / JVM required, server-side cursor pagination, all 29 Oracle bind types (`OUT`, `SYS_REFCURSOR`, `CLOB`/`BLOB`, `JSON`, `XML`), `DBMS_OUTPUT`, OOB query cancellation, explicit `COMMIT`/`ROLLBACK`, and Oracle 13-char `SQL_ID` computation.
-  - **Secondary (`sqlcl`)**: Optional fallback for full SQL*Plus/SQLcl scripting (`@`, `@@`, `SET`, `SPOOL`, `LOAD`, `LIQUIBASE`, `FORMAT`) plus `~/.DBTools/connections.json` import.
+  - **Primary (`python-oracledb` Thin Mode)**: Sub-50ms persistent sessions, zero Oracle Instant Client / JVM required, server-side cursor pagination, all 29 Oracle bind types (`OUT`, `SYS_REFCURSOR`, `CLOB`/`BLOB`, `JSON`, `XML`), `DBMS_OUTPUT`, OOB query cancellation, explicit `COMMIT`/`ROLLBACK`, fast `USER_*` dictionary paths, and canonical Oracle 13-char `SQL_ID` computation.
+  - **Secondary (`sqlcl`)**: Optional fallback for SQL*Plus/SQLcl scripting (`@`, `@@`, `SET`, `SPOOL`, `LOAD`, `LIQUIBASE`, `FORMAT`) plus `~/.DBTools/connections.json` import.
 - **AES-256-GCM Encrypted Password Vault (`secrets.vault.enc`)**:
-  - Authenticated encryption (`AES-256-GCM` + `scrypt`, `0600` perms) supporting transparent OS keyring master-key unlock (`keyring_auto`) or session passphrase with idle auto-lock (`passphrase`), plus `keyring`, `pass`, `op`, and `$ENV_VAR`.
-- **Purpose-Built Neovim Navigation**:
-  - **Native `neo-tree.nvim` Source (`:Neotree super_sql` / `<leader>Qo`)**: Lazy-loaded Connections (`DEV`/`STAGING`/`PROD` badges), Schemas, Tables, Views, inline-typed **Columns (`PK`/`FK`/`TYPE`)**, and PL/SQL objects.
-  - **First-Class `telescope.nvim` Pickers**: Database picker (`<leader>Qa`), Table/View picker with live column preview (`<leader>Qt`), **Context-Aware Multi-Select Column Picker (`<leader>Qk`, `<Tab>` multi-select, `<C-w>` `WHERE :bind`)**, Schema Objects (`<leader>Qf`), and SQL History (`<leader>Qh`).
-  - **On-Demand / Hybrid Schema IntelliSense**: Stays quiet during normal typing; triggers on `.` (alias columns & package members), `JOIN ` (FK-aware join suggestions), or explicit `<C-Space>`.
+  - Authenticated encryption (`AES-256-GCM` + `scrypt`, `0600` perms) supporting transparent OS keyring master-key unlock (`keyring_auto` via `secret-tool`/Keychain) or session passphrase with idle auto-lock (`passphrase`), plus `keyring`, `pass`, `op`, and `$ENV_VAR`.
+- **Zero-Compromise Performance**:
+  - `0ms` Neovim startup overhead (lazy-loaded on `ft`/`cmd`/`<leader>o*`).
+  - Lua L1 stale-while-revalidate cache (`< 1µs` hits) + background pre-warm on `session/connect` + ephemeral viewport-only `nvim_set_decoration_provider` grid highlighting.
+- **Clickable `▶` Play Button Gutter & `;`-Statement Execution**:
+  - Pure-Lua statement scanner (`< 0.2ms`) places `▶` signs on every SQL statement & PL/SQL block; click `▶`, press `<C-CR>`, or press `<leader>or` to run only the statement under cursor.
+- **Ecosystem Bridges**:
+  - **`snacks.nvim`** primary async pickers + **`telescope.nvim`** extension + **`neo-tree.nvim`** source.
+  - **`blink.cmp`** native async Oracle SQL completion provider (`hybrid` / `on_demand` / `auto`, alias columns & FK-aware `JOIN ... ON`).
+  - **`super-datatables.nvim`** (`<leader>od` / `gD`) and **`super-harness.nvim`** (`<leader>op`) integration.
 - **Live `supersql://` Virtual PL/SQL Buffers**: Edit live DB packages/procedures/functions/views and compile on `:w` with `USER_ERRORS` mapped straight to `vim.diagnostic`.
-- **Virtual Result Grid & Ecosystem Bridges**:
-  - Standalone paginated grid with Vertical Record Card (`K`), Two-Row Vertical Diff (`m` / `=`), Column Aggregates (`A`), Header-aware Yank (`Y`), and magic SQL Developer hints (`/*csv*/`, `/*json*/`, `/*insert*/`, `/*markdown*/`).
-  - **`super-datatables.nvim`** bridge (`<leader>Qd` / `gD`) for Rainbow Columns, Heatmaps, AutoFilter, `SUMMARIZE`, and DuckDB analytics.
-  - **`super-harness.nvim`** bridge (`<leader>QI`) to push active SQL + `ORA-xxxxx` cause/action + table columns + Explain Plan straight to your AI agent.
-- **Local Oracle 23ai Free Docker Test Harness**: See [`docker/README.md`](./docker/README.md).
+- **Local Oracle 23ai Free Docker Test Harness & Built-In `:SuperSql demo`**: Try the full UI immediately with `:SuperSql demo`, or boot a seeded Oracle 23ai Free container via [`docker/README.md`](./docker/README.md).
 
 ---
 
@@ -35,9 +70,35 @@ See [`SPEC.md`](./SPEC.md) for the complete architectural specification.
   main = "super_sql",
   cmd = { "SuperSql", "SuperSqlReload" },
   ft = { "sql", "plsql" },
+  keys = {
+    { "<leader>oi", "<cmd>SuperSql ide<cr>", desc = "Oracle: Toggle Snappy SQL IDE" },
+    { "<leader>om", "<cmd>SuperSql hub<cr>", desc = "Oracle: Action Menu (Snacks)" },
+    { "<leader>oo", "<cmd>SuperSql tree<cr>", desc = "Oracle: Toggle Schema Explorer" },
+    { "<leader>oa", "<cmd>SuperSql pick connections<cr>", desc = "Oracle: Pick / Attach Connection" },
+    { "<leader>ot", "<cmd>SuperSql pick tables<cr>", desc = "Oracle: Pick Table / View" },
+    { "<leader>ok", "<cmd>SuperSql pick columns<cr>", desc = "Oracle: Multi-Select Columns" },
+    { "<leader>or", "<cmd>SuperSql run<cr>", desc = "Oracle: Run Statement (ends with ;)" },
+    { "<leader>os", "<cmd>SuperSql run-script<cr>", desc = "Oracle: Run Full Script" },
+    { "<leader>oe", "<cmd>SuperSql explain<cr>", desc = "Oracle: Explain Plan" },
+    { "<leader>oh", "<cmd>SuperSql history<cr>", desc = "Oracle: SQL History" },
+    { "<leader>oc", "<cmd>SuperSql commit<cr>", desc = "Oracle: COMMIT" },
+    { "<leader>ob", "<cmd>SuperSql rollback<cr>", desc = "Oracle: ROLLBACK" },
+    { "<leader>od", "<cmd>SuperSql datatables<cr>", desc = "Oracle: Open in super-datatables" },
+    { "<leader>op", "<cmd>SuperSql send-agent<cr>", desc = "Oracle: Push Context to Agent" },
+  },
   opts = {
+    ui = {
+      picker = "snacks", -- "auto" | "snacks" | "telescope" | "select"
+      grid = {
+        border_style = "unicode", -- "unicode" | "rounded" | "heavy" | "ascii"
+        rainbow_columns = true,
+        zebra_rows = true,
+        heatmap = false,
+      },
+    },
     lsp = {
       intellisense_mode = "hybrid", -- "hybrid" | "on_demand" | "auto"
+      fk_join_suggestions = true,
     },
     connections = {
       secrets_backend = "vault",
@@ -54,7 +115,8 @@ First-time setup inside Neovim:
 ```vim
 :SuperSql bootstrap
 :checkhealth super_sql
-:SuperSql connection add
+:SuperSql demo            " Try the full IDE immediately in sandbox mode
+:SuperSql connection add  " Add a real Oracle connection (password encrypted in vault)
 ```
 
 ---
@@ -63,7 +125,7 @@ First-time setup inside Neovim:
 
 ```bash
 cd docker
-docker compose up -d
+sudo docker compose up -d
 ```
 
 Connect using `dev_user / DevPass123! @ localhost:1521/FREEPDB1`.
