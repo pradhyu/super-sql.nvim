@@ -22,8 +22,10 @@ from .catalog import (
     get_object_errors,
     get_object_source,
     list_columns,
+    list_constraints,
     list_dependencies,
     list_foreign_keys,
+    list_indexes,
     list_invalid_objects,
     list_objects,
     list_package_members,
@@ -341,7 +343,7 @@ class SessionManager:
         bypass_cache = bool(params.get("refresh", False))
         cache_key = f"{sess.conn_id}:{method}:{schema}:{params.get('table') or ''}:{params.get('objectType') or ''}"
 
-        cacheable = method in ("schemas", "tables", "objects", "columns", "foreign_keys", "package_members")
+        cacheable = method in ("schemas", "tables", "objects", "columns", "constraints", "indexes", "foreign_keys", "package_members")
         if cacheable and not bypass_cache:
             hit = self.cache.get(cache_key)
             if hit is not None:
@@ -356,6 +358,10 @@ class SessionManager:
                 val = list_objects(sess.connection, schema, params.get("objectType"))
             elif method == "columns":
                 val = list_columns(sess.connection, params["table"], schema)
+            elif method == "constraints":
+                val = list_constraints(sess.connection, params["table"], schema)
+            elif method == "indexes":
+                val = list_indexes(sess.connection, params["table"], schema)
             elif method == "foreign_keys":
                 val = list_foreign_keys(sess.connection, schema)
             elif method == "ddl":

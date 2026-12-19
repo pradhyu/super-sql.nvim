@@ -302,7 +302,106 @@ def list_foreign_keys(conn: Any, schema: Optional[str] = None) -> List[Dict[str,
         ]
 
 
+def list_constraints(conn: Any, table_name: str, schema: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Reverse-engineer all constraints (PK, FK, UNIQUE, CHECK) for a table."""
+    owner = (schema or current_schema(conn)).upper()
+    tbl = table_name.upper()
+    use_user = _is_self_owner(conn, owner)
+    prefix = "user" if use_user else "all"
+    owner_clause = "" if use_user else "c.owner = :owner AND "
+    params: Dict[str, Any] = {"tbl": tbl} if use_user else {"owner": owner, "tbl": tbl}
+    type_labels = {
+        "P": "PRIMARY KEY",
+        "R": "FOREIGN KEY",
+        "U": "UNIQUE",
+        "C": "CHECK",
+        "V": "CHECK VIEW",
+        "O": "READ ONLY",
+    }
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT c.constraint_name,
+                   c.constraint_type,
+                   c.status,
+                   c.validated,
+                   c.delete_rule,
+                   c.search_condition_vc,
+                   rc.table_name AS ref_table,
+                   (SELECT LISTAGG(cc.column_name, ', ') WITHIN GROUP (ORDER BY cc.position)
+                      FROM {prefix}_cons_columns cc
+                     WHERE cc.constraint_name = c.constraint_name
+                       {"" if use_user else "AND cc.owner = c.owner"}) AS cols,
+                   (SELECT LISTAGG(rcc.column_name, ', ') WITHIN GROUP (ORDER BY rcc.position)
+                      FROM all_cons_columns rcc
+                     WHERE rcc.owner = c.r_owner
+                       AND rcc.constraint_name = c.r_constraint_name) AS ref_cols
+              FROM {prefix}_constraints c
+              LEFT JOIN all_constraints rc
+                ON c.r_owner = rc.owner AND c.r_constraint_name = rc.constraint_name
+             WHERE {owner_clause}c.table_name = :tbl
+             ORDER BY CASE c.constraint_type WHEN 'P' THEN 1 WHEN 'R' THEN 2 WHEN 'U' THEN 3 ELSE 4 END,
+                      c.constraint_name
+            """,
+            params,
+        )
+        out: List[Dict[str, Any]] = []
+        for r in cur.fetchall():
+            ctype = str(r[1] or "")
+            out.append({
+                "name": r[0],
+                "type": type_labels.get(ctype, ctype),
+                "typeCode": ctype,
+                "status": r[2],
+                "validated": r[3],
+                "deleteRule": r[4],
+                "condition": r[5] or "",
+                "refTable": r[6],
+                "columns": r[7] or "",
+                "refColumns": r[8] or "",
+            })
+        return out
+
+
+def list_indexes(conn: Any, table_name: str, schema: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Reverse-engineer indexes for a table."""
+    owner = (schema or current_schema(conn)).upper()
+    tbl = table_name.upper()
+    use_user = _is_self_owner(conn, owner)
+    prefix = "user" if use_user else "all"
+    owner_clause = "" if use_user else "i.table_owner = :owner AND "
+    params: Dict[str, Any] = {"tbl": tbl} if use_user else {"owner": owner, "tbl": tbl}
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT i.index_name,
+                   i.index_type,
+                   i.uniqueness,
+                   i.status,
+                   (SELECT LISTAGG(ic.column_name, ', ') WITHIN GROUP (ORDER BY ic.column_position)
+                      FROM {prefix}_ind_columns ic
+                     WHERE ic.index_name = i.index_name
+                       {"" if use_user else "AND ic.index_owner = i.owner"}) AS cols
+              FROM {prefix}_indexes i
+             WHERE {owner_clause}i.table_name = :tbl
+             ORDER BY i.uniqueness DESC, i.index_name
+            """,
+            params,
+        )
+        return [
+            {
+                "name": r[0],
+                "type": r[1],
+                "uniqueness": r[2],
+                "status": r[3],
+                "columns": r[4] or "",
+            }
+            for r in cur.fetchall()
+        ]
+
+
 def get_ddl(conn: Any, object_type: str, object_name: str, schema: Optional[str] = None) -> str:
+    """Reverse-engineer clean SQL DDL via DBMS_METADATA (matches Oracle SQL Developer SQL tab)."""
     owner = (schema or current_schema(conn)).upper()
     otype = object_type.upper().replace(" ", "_")
     if otype == "PACKAGE_BODY":
@@ -311,16 +410,52 @@ def get_ddl(conn: Any, object_type: str, object_name: str, schema: Optional[str]
         meta_type = "PACKAGE_SPEC"
     else:
         meta_type = otype
+
+    def _read_clob(val: Any) -> str:
+        if val is None:
+            return ""
+        return (val.read() if hasattr(val, "read") else str(val)).strip()
+
     with conn.cursor() as cur:
+        # Clean SQL Developer-style metadata formatting (no verbose STORAGE/TABLESPACE clutter)
+        try:
+            cur.execute(
+                """
+                BEGIN
+                    DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'PRETTY', TRUE);
+                    DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'SQLTERMINATOR', TRUE);
+                    DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'SEGMENT_ATTRIBUTES', FALSE);
+                    DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'STORAGE', FALSE);
+                    DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'TABLESPACE', FALSE);
+                END;
+                """
+            )
+        except Exception:
+            pass
+
         cur.execute(
             "SELECT DBMS_METADATA.GET_DDL(:otype, :oname, :owner) FROM DUAL",
             {"otype": meta_type, "oname": object_name.upper(), "owner": owner},
         )
         row = cur.fetchone()
-        if not row or row[0] is None:
-            return ""
-        val = row[0]
-        return val.read() if hasattr(val, "read") else str(val)
+        parts = [_read_clob(row[0])] if row and row[0] is not None else []
+
+        # For TABLEs, also append dependent indexes, ref constraints, comments & triggers!
+        if meta_type == "TABLE":
+            for dep in ("INDEX", "REF_CONSTRAINT", "COMMENT", "TRIGGER"):
+                try:
+                    cur.execute(
+                        "SELECT DBMS_METADATA.GET_DEPENDENT_DDL(:dep, :oname, :owner) FROM DUAL",
+                        {"dep": dep, "oname": object_name.upper(), "owner": owner},
+                    )
+                    drow = cur.fetchone()
+                    dtext = _read_clob(drow[0]) if drow and drow[0] is not None else ""
+                    if dtext:
+                        parts.append(f"-- {dep}S\n{dtext}")
+                except Exception:
+                    pass
+
+        return "\n\n".join(p for p in parts if p)
 
 
 def get_object_source(conn: Any, object_type: str, object_name: str, schema: Optional[str] = None) -> str:

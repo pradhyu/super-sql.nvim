@@ -114,6 +114,49 @@ function M.open()
         { table = "EMPLOYEES", column = "DEPARTMENT_ID", refTable = "DEPARTMENTS", refColumn = "DEPARTMENT_ID", constraint = "FK_EMP_DEPT" },
         { table = "ORDERS", column = "CUSTOMER_ID", refTable = "CUSTOMERS", refColumn = "CUSTOMER_ID", constraint = "FK_ORD_CUST" },
       }
+    elseif method == "catalog/constraints" then
+      local tbl = (params.table or "EMPLOYEES"):upper()
+      local by_tbl = {
+        EMPLOYEES = {
+          { name = "PK_EMPLOYEES", type = "PRIMARY KEY", typeCode = "P", columns = "EMPLOYEE_ID", status = "ENABLED" },
+          { name = "FK_EMP_DEPT", type = "FOREIGN KEY", typeCode = "R", columns = "DEPARTMENT_ID", refTable = "DEPARTMENTS", refColumns = "DEPARTMENT_ID", deleteRule = "NO ACTION", status = "ENABLED" },
+          { name = "FK_EMP_MGR", type = "FOREIGN KEY", typeCode = "R", columns = "MANAGER_ID", refTable = "EMPLOYEES", refColumns = "EMPLOYEE_ID", deleteRule = "NO ACTION", status = "ENABLED" },
+          { name = "UK_EMP_EMAIL", type = "UNIQUE", typeCode = "U", columns = "EMAIL", status = "ENABLED" },
+          { name = "CHK_EMP_SALARY", type = "CHECK", typeCode = "C", columns = "SALARY", condition = "SALARY > 0", status = "ENABLED" },
+        },
+        DEPARTMENTS = {
+          { name = "PK_DEPARTMENTS", type = "PRIMARY KEY", typeCode = "P", columns = "DEPARTMENT_ID", status = "ENABLED" },
+          { name = "UK_DEPT_NAME", type = "UNIQUE", typeCode = "U", columns = "DEPARTMENT_NAME", status = "ENABLED" },
+        },
+        ORDERS = {
+          { name = "PK_ORDERS", type = "PRIMARY KEY", typeCode = "P", columns = "ORDER_ID", status = "ENABLED" },
+          { name = "FK_ORD_CUST", type = "FOREIGN KEY", typeCode = "R", columns = "CUSTOMER_ID", refTable = "CUSTOMERS", refColumns = "CUSTOMER_ID", deleteRule = "NO ACTION", status = "ENABLED" },
+          { name = "CHK_ORD_STATUS", type = "CHECK", typeCode = "C", columns = "ORDER_STATUS", condition = "ORDER_STATUS IN ('PENDING','PAID','SHIPPED','CANCELLED')", status = "ENABLED" },
+        },
+        CUSTOMERS = {
+          { name = "PK_CUSTOMERS", type = "PRIMARY KEY", typeCode = "P", columns = "CUSTOMER_ID", status = "ENABLED" },
+          { name = "CHK_CUST_TIER", type = "CHECK", typeCode = "C", columns = "TIER", condition = "TIER IN ('STANDARD','GOLD','ENTERPRISE')", status = "ENABLED" },
+        },
+      }
+      return by_tbl[tbl] or by_tbl.EMPLOYEES
+    elseif method == "catalog/indexes" then
+      local tbl = (params.table or "EMPLOYEES"):upper()
+      local by_tbl = {
+        EMPLOYEES = {
+          { name = "PK_EMPLOYEES", type = "NORMAL", uniqueness = "UNIQUE", columns = "EMPLOYEE_ID", status = "VALID" },
+          { name = "UK_EMP_EMAIL", type = "NORMAL", uniqueness = "UNIQUE", columns = "EMAIL", status = "VALID" },
+          { name = "IDX_EMPLOYEES_DEPT", type = "NORMAL", uniqueness = "NONUNIQUE", columns = "DEPARTMENT_ID", status = "VALID" },
+          { name = "IDX_EMPLOYEES_MGR", type = "NORMAL", uniqueness = "NONUNIQUE", columns = "MANAGER_ID", status = "VALID" },
+        },
+        ORDERS = {
+          { name = "PK_ORDERS", type = "NORMAL", uniqueness = "UNIQUE", columns = "ORDER_ID", status = "VALID" },
+          { name = "IDX_ORDERS_CUSTOMER", type = "NORMAL", uniqueness = "NONUNIQUE", columns = "CUSTOMER_ID", status = "VALID" },
+          { name = "IDX_ORDERS_STATUS", type = "NORMAL", uniqueness = "NONUNIQUE", columns = "ORDER_STATUS", status = "VALID" },
+        },
+      }
+      return by_tbl[tbl] or { { name = "PK_" .. tbl, type = "NORMAL", uniqueness = "UNIQUE", columns = tbl .. "_ID", status = "VALID" } }
+    elseif method == "catalog/ddl" then
+      return { ddl = "" } -- lets inspector synthesize full reverse-engineered CREATE TABLE + constraints + comments!
     elseif method == "catalog/invalid_objects" then
       return { { schema = "DEV_USER", name = "BROKEN_SAMPLE_PROC", type = "PROCEDURE", status = "INVALID" } }
     elseif method == "catalog/source" then
@@ -204,6 +247,49 @@ function M.open()
               { DEPARTMENT_NAME = "Sales", HEADCOUNT = 1, AVG_SALARY = 165000 },
             },
             hasMore = false, offset = 0, limit = 100, count = 4,
+          },
+        }
+      elseif sql_low:find("from%s+[%w_%.]*departments") and not sql_low:find("join") then
+        return {
+          statementId = 1,
+          statementType = "query",
+          statementSqlId = "3dept4table9a",
+          elapsedMs = 2,
+          resultSet = {
+            metadata = {
+              { columnName = "DEPARTMENT_ID", jsonColumnName = "DEPARTMENT_ID", columnTypeName = "NUMBER" },
+              { columnName = "DEPARTMENT_NAME", jsonColumnName = "DEPARTMENT_NAME", columnTypeName = "VARCHAR2" },
+              { columnName = "LOCATION", jsonColumnName = "LOCATION", columnTypeName = "VARCHAR2" },
+              { columnName = "BUDGET", jsonColumnName = "BUDGET", columnTypeName = "NUMBER" },
+            },
+            items = {
+              { DEPARTMENT_ID = 10, DEPARTMENT_NAME = "Engineering", LOCATION = "San Francisco", BUDGET = 2500000 },
+              { DEPARTMENT_ID = 20, DEPARTMENT_NAME = "Data Platform", LOCATION = "New York", BUDGET = 1800000 },
+              { DEPARTMENT_ID = 30, DEPARTMENT_NAME = "Sales", LOCATION = "Austin", BUDGET = 1200000 },
+              { DEPARTMENT_ID = 40, DEPARTMENT_NAME = "Finance", LOCATION = "Chicago", BUDGET = 950000 },
+            },
+            hasMore = false, offset = 0, limit = 100, count = 4,
+          },
+        }
+      elseif sql_low:find("from%s+[%w_%.]*customers") and not sql_low:find("join") then
+        return {
+          statementId = 1,
+          statementType = "query",
+          statementSqlId = "4cust7table2b",
+          elapsedMs = 2,
+          resultSet = {
+            metadata = {
+              { columnName = "CUSTOMER_ID", jsonColumnName = "CUSTOMER_ID", columnTypeName = "NUMBER" },
+              { columnName = "COMPANY_NAME", jsonColumnName = "COMPANY_NAME", columnTypeName = "VARCHAR2" },
+              { columnName = "TIER", jsonColumnName = "TIER", columnTypeName = "VARCHAR2" },
+              { columnName = "COUNTRY", jsonColumnName = "COUNTRY", columnTypeName = "VARCHAR2" },
+            },
+            items = {
+              { CUSTOMER_ID = 1, COMPANY_NAME = "Orbital Dynamics", TIER = "ENTERPRISE", COUNTRY = "US" },
+              { CUSTOMER_ID = 2, COMPANY_NAME = "Nordic Analytics AB", TIER = "GOLD", COUNTRY = "SE" },
+              { CUSTOMER_ID = 3, COMPANY_NAME = "Himalaya Cloud Labs", TIER = "ENTERPRISE", COUNTRY = "NP" },
+            },
+            hasMore = false, offset = 0, limit = 100, count = 3,
           },
         }
       elseif sql_low:find("orders") then
