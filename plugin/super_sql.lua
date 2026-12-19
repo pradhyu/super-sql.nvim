@@ -5,7 +5,7 @@ vim.g.loaded_super_sql = 1
 
 local SUBCOMMANDS = {
   "attach", "bootstrap", "cancel", "commit", "connect", "connection",
-  "daemon-restart", "datatables", "erd", "explain", "explain-diff",
+  "daemon-restart", "datatables", "demo", "erd", "explain", "explain-diff",
   "history", "hub", "ide", "invalid-objects", "pick", "reload", "rollback",
   "run", "run-script", "run-sqlcl", "search-source", "send-agent",
   "tree", "vault", "worksheet",

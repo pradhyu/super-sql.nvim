@@ -391,6 +391,8 @@ function M.command(args)
 
   if sub == "ide" then
     require("super_sql.ui.ide").toggle(rest[1])
+  elseif sub == "demo" then
+    require("super_sql.ui.demo").open()
   elseif sub == "hub" then
     picker.hub()
   elseif sub == "tree" then

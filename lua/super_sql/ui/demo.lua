@@ -1,0 +1,221 @@
+--- Interactive Live Demo Sandbox (`:SuperSql demo`) seeded with the exact 01_seed_schema.sql dataset.
+--- Lets you test Snacks pickers, Virtual Grid, Record Card (K), Row Diff (m/=), Aggregates (A),
+--- Explain Plan Diff, Diagnostics, and Async Explorer immediately even before starting Oracle Docker.
+
+local rpc = require("super_sql.rpc.client")
+local cache = require("super_sql.core.cache")
+local state = require("super_sql.core.state")
+local conn_api = require("super_sql.api.connections")
+local ws_api = require("super_sql.api.worksheets")
+local grid = require("super_sql.ui.grid")
+local tree = require("super_sql.ui.tree")
+local intellisense = require("super_sql.lsp.intellisense")
+
+local M = {}
+
+local DEMO_TABLES = {
+  { schema = "DEV_USER", name = "DEPARTMENTS", type = "TABLE", numRows = 4, comments = "Company departments (FK parent)" },
+  { schema = "DEV_USER", name = "EMPLOYEES", type = "TABLE", numRows = 5, comments = "Employee roster with self-FK, CLOB, 23ai JSON & BOOLEAN" },
+  { schema = "DEV_USER", name = "CUSTOMERS", type = "TABLE", numRows = 3, comments = "Enterprise & Gold customers" },
+  { schema = "DEV_USER", name = "ORDERS", type = "TABLE", numRows = 3, comments = "Customer orders with status & totals" },
+  { schema = "DEV_USER", name = "ORDER_ITEMS", type = "TABLE", numRows = 3, comments = "Line items per order" },
+  { schema = "DEV_USER", name = "V_ORDER_SUMMARY", type = "VIEW", numRows = nil, comments = "Aggregated order & rep summary view" },
+}
+
+local DEMO_COLUMNS = {
+  EMPLOYEES = {
+    { columnId = 1, name = "EMPLOYEE_ID", dataType = "NUMBER", displayType = "NUMBER(8)", nullable = false, isPk = true, table = "EMPLOYEES", schema = "DEV_USER", comments = "Primary key" },
+    { columnId = 2, name = "DEPARTMENT_ID", dataType = "NUMBER", displayType = "NUMBER(6)", nullable = true, isPk = false, fkTable = "DEPARTMENTS", fkColumn = "DEPARTMENT_ID", table = "EMPLOYEES", schema = "DEV_USER", comments = "FK -> DEPARTMENTS" },
+    { columnId = 3, name = "FIRST_NAME", dataType = "VARCHAR2", displayType = "VARCHAR2(50)", nullable = false, isPk = false, table = "EMPLOYEES", schema = "DEV_USER", comments = "" },
+    { columnId = 4, name = "LAST_NAME", dataType = "VARCHAR2", displayType = "VARCHAR2(50)", nullable = false, isPk = false, table = "EMPLOYEES", schema = "DEV_USER", comments = "" },
+    { columnId = 5, name = "JOB_TITLE", dataType = "VARCHAR2", displayType = "VARCHAR2(80)", nullable = false, isPk = false, table = "EMPLOYEES", schema = "DEV_USER", comments = "" },
+    { columnId = 6, name = "SALARY", dataType = "NUMBER", displayType = "NUMBER(10,2)", nullable = false, isPk = false, table = "EMPLOYEES", schema = "DEV_USER", comments = "Annual salary USD" },
+    { columnId = 7, name = "METADATA", dataType = "JSON", displayType = "JSON", nullable = true, isPk = false, table = "EMPLOYEES", schema = "DEV_USER", comments = "23ai native JSON skills payload" },
+  },
+  DEPARTMENTS = {
+    { columnId = 1, name = "DEPARTMENT_ID", dataType = "NUMBER", displayType = "NUMBER(6)", nullable = false, isPk = true, table = "DEPARTMENTS", schema = "DEV_USER", comments = "Primary key" },
+    { columnId = 2, name = "DEPARTMENT_NAME", dataType = "VARCHAR2", displayType = "VARCHAR2(80)", nullable = false, isPk = false, table = "DEPARTMENTS", schema = "DEV_USER", comments = "Department name" },
+    { columnId = 3, name = "LOCATION", dataType = "VARCHAR2", displayType = "VARCHAR2(80)", nullable = true, isPk = false, table = "DEPARTMENTS", schema = "DEV_USER", comments = "Office city" },
+    { columnId = 4, name = "BUDGET", dataType = "NUMBER", displayType = "NUMBER(14,2)", nullable = true, isPk = false, table = "DEPARTMENTS", schema = "DEV_USER", comments = "Annual budget USD" },
+  },
+  ORDERS = {
+    { columnId = 1, name = "ORDER_ID", dataType = "NUMBER", displayType = "NUMBER(12)", nullable = false, isPk = true, table = "ORDERS", schema = "DEV_USER", comments = "Primary key" },
+    { columnId = 2, name = "CUSTOMER_ID", dataType = "NUMBER", displayType = "NUMBER(10)", nullable = false, isPk = false, fkTable = "CUSTOMERS", fkColumn = "CUSTOMER_ID", table = "ORDERS", schema = "DEV_USER", comments = "FK -> CUSTOMERS" },
+    { columnId = 3, name = "ORDER_STATUS", dataType = "VARCHAR2", displayType = "VARCHAR2(20)", nullable = true, isPk = false, table = "ORDERS", schema = "DEV_USER", comments = "PENDING/PAID/SHIPPED" },
+    { columnId = 4, name = "ORDER_TOTAL", dataType = "NUMBER", displayType = "NUMBER(12,2)", nullable = false, isPk = false, table = "ORDERS", schema = "DEV_USER", comments = "Total USD" },
+  },
+  CUSTOMERS = {
+    { columnId = 1, name = "CUSTOMER_ID", dataType = "NUMBER", displayType = "NUMBER(10)", nullable = false, isPk = true, table = "CUSTOMERS", schema = "DEV_USER", comments = "" },
+    { columnId = 2, name = "COMPANY_NAME", dataType = "VARCHAR2", displayType = "VARCHAR2(120)", nullable = false, isPk = false, table = "CUSTOMERS", schema = "DEV_USER", comments = "" },
+    { columnId = 3, name = "TIER", dataType = "VARCHAR2", displayType = "VARCHAR2(20)", nullable = true, isPk = false, table = "CUSTOMERS", schema = "DEV_USER", comments = "STANDARD/GOLD/ENTERPRISE" },
+  },
+}
+
+local DEMO_ROWS = {
+  { EMPLOYEE_ID = 100, FULL_NAME = "Ada Lovelace", DEPARTMENT_NAME = "Engineering", JOB_TITLE = "VP Engineering", SALARY = 240000, METADATA = '{"skills":["Oracle","PLSQL","Lua","Rust"],"level":"L8","remote":false}' },
+  { EMPLOYEE_ID = 101, FULL_NAME = "Linus Torvalds", DEPARTMENT_NAME = "Engineering", JOB_TITLE = "Principal Engineer", SALARY = 215000, METADATA = '{"skills":["C","Linux","SQL Tuning"],"level":"L7","remote":true}' },
+  { EMPLOYEE_ID = 102, FULL_NAME = "Grace Hopper", DEPARTMENT_NAME = "Data Platform", JOB_TITLE = "Staff Data Architect", SALARY = 205000, METADATA = '{"skills":["Oracle 23ai","DuckDB","SQL","Python"],"level":"L7","remote":true}' },
+  { EMPLOYEE_ID = 104, FULL_NAME = "Katherine Johnson", DEPARTMENT_NAME = "Finance", JOB_TITLE = "Principal Financial Analyst", SALARY = 175000, METADATA = '{"skills":["Modeling","SQL","Risk"],"level":"L6","remote":false}' },
+  { EMPLOYEE_ID = 103, FULL_NAME = "Alan Turing", DEPARTMENT_NAME = "Sales", JOB_TITLE = "Enterprise Account Lead", SALARY = 165000, METADATA = '{"skills":["Negotiation","Analytics"],"level":"L6","remote":false}' },
+}
+
+local DEMO_META = {
+  { columnName = "EMPLOYEE_ID", jsonColumnName = "EMPLOYEE_ID", columnTypeName = "NUMBER" },
+  { columnName = "FULL_NAME", jsonColumnName = "FULL_NAME", columnTypeName = "VARCHAR2" },
+  { columnName = "DEPARTMENT_NAME", jsonColumnName = "DEPARTMENT_NAME", columnTypeName = "VARCHAR2" },
+  { columnName = "JOB_TITLE", jsonColumnName = "JOB_TITLE", columnTypeName = "VARCHAR2" },
+  { columnName = "SALARY", jsonColumnName = "SALARY", columnTypeName = "NUMBER" },
+  { columnName = "METADATA", jsonColumnName = "METADATA", columnTypeName = "JSON" },
+}
+
+local function plugin_root()
+  local src = debug.getinfo(1, "S").source
+  if src:sub(1, 1) == "@" then src = src:sub(2) end
+  return vim.fn.fnamemodify(src, ":h:h:h:h")
+end
+
+--- Open `examples/demo.sql` in a dedicated Snappy IDE tab with live mock session + Result Grid.
+function M.open()
+  cache.invalidate()
+
+  local sess = conn_api.ConnectionSession.new({
+    sessionId = "demo-session",
+    connectionId = "demo-oracle23",
+    connectionName = "DEMO Oracle 23ai",
+    schema = "DEV_USER",
+    env = "dev",
+    readOnly = false,
+    status = "connected",
+    serverVersion = "23.6.0.24.10 (Sandbox Demo)",
+    thinMode = true,
+  })
+  state.sessions["demo-session"] = sess
+
+  rpc.set_mock_handler(function(method, params)
+    if method == "connections/list" then
+      return {
+        { id = "demo-oracle23", name = "DEMO Oracle 23ai (In-Memory Sandbox)", user = "dev_user", host = "sandbox", port = 1521, service_name = "FREEPDB1", env = "dev", folder = "Demo", isConnected = true, sessionId = "demo-session" },
+        { id = "local-oracle23", name = "Local Oracle 23ai Docker (Encrypted Vault)", user = "dev_user", host = "localhost", port = 1521, service_name = "FREEPDB1", env = "dev", folder = "Docker", isConnected = false },
+      }
+    elseif method == "catalog/tables" then
+      return DEMO_TABLES
+    elseif method == "catalog/objects" then
+      local objs = vim.deepcopy(DEMO_TABLES)
+      table.insert(objs, { schema = "DEV_USER", name = "ORDER_PKG", type = "PACKAGE", status = "VALID" })
+      table.insert(objs, { schema = "DEV_USER", name = "ORDER_PKG", type = "PACKAGE BODY", status = "VALID" })
+      table.insert(objs, { schema = "DEV_USER", name = "TRG_ORDERS_AUDIT", type = "TRIGGER", status = "VALID" })
+      table.insert(objs, { schema = "DEV_USER", name = "BROKEN_SAMPLE_PROC", type = "PROCEDURE", status = "INVALID" })
+      return objs
+    elseif method == "catalog/columns" then
+      return DEMO_COLUMNS[(params.table or "EMPLOYEES"):upper()] or DEMO_COLUMNS.EMPLOYEES
+    elseif method == "catalog/foreign_keys" then
+      return {
+        { table = "EMPLOYEES", column = "DEPARTMENT_ID", refTable = "DEPARTMENTS", refColumn = "DEPARTMENT_ID", constraint = "FK_EMP_DEPT" },
+        { table = "ORDERS", column = "CUSTOMER_ID", refTable = "CUSTOMERS", refColumn = "CUSTOMER_ID", constraint = "FK_ORD_CUST" },
+      }
+    elseif method == "catalog/invalid_objects" then
+      return { { schema = "DEV_USER", name = "BROKEN_SAMPLE_PROC", type = "PROCEDURE", status = "INVALID" } }
+    elseif method == "catalog/source" then
+      return {
+        source = "CREATE OR REPLACE PROCEDURE broken_sample_proc IS\n    v_val NUMBER;\nBEGIN\n    SELECT nonexistent_column INTO v_val FROM departments WHERE ROWNUM = 1;\n    DBMS_OUTPUT.PUT_LINE(v_val);\nEND broken_sample_proc;",
+        diagnostics = { { line = 4, column = 12, severity = "ERROR", message = "PL/SQL: ORA-00904: \"NONEXISTENT_COLUMN\": invalid identifier" } },
+      }
+    elseif method == "catalog/erd" then
+      return {
+        schema = "DEV_USER",
+        mermaid = table.concat({
+          "erDiagram",
+          "    DEPARTMENTS ||--o{ EMPLOYEES : \"DEPARTMENT_ID\"",
+          "    CUSTOMERS ||--o{ ORDERS : \"CUSTOMER_ID\"",
+          "    ORDERS ||--o{ ORDER_ITEMS : \"ORDER_ID\"",
+        }, "\n"),
+      }
+    elseif method == "sql/prepare" then
+      local sql = params.sql or ""
+      local binds = {}
+      if sql:find(":min_total") then
+        table.insert(binds, { name = "min_total", value = "5000", dataType = "NUMBER", mode = "IN" })
+      end
+      local tables = {}
+      if sql:lower():find("employees") then table.insert(tables, { schema = "DEV_USER", table = "EMPLOYEES", alias = "e" }) end
+      if sql:lower():find("departments") then table.insert(tables, { schema = "DEV_USER", table = "DEPARTMENTS", alias = "d" }) end
+      if sql:lower():find("orders") then table.insert(tables, { schema = "DEV_USER", table = "ORDERS", alias = "o" }) end
+      if sql:lower():find("customers") then table.insert(tables, { schema = "DEV_USER", table = "CUSTOMERS", alias = "c" }) end
+      return {
+        statementType = "query",
+        statementText = sql,
+        statementSqlId = "d28vksja0hafz",
+        statementRange = { start = { line = 17, character = 0 }, ["end"] = { line = 27, character = 23 } },
+        binds = binds,
+        substitutions = {},
+        tables = tables,
+      }
+    elseif method == "query/execute" then
+      return {
+        statementId = 1,
+        statementType = "query",
+        statementSqlId = "d28vksja0hafz",
+        elapsedMs = 4,
+        response = { "DEMO sandbox query executed (4 ms) — run `:SuperSql reload` to switch back to live Oracle daemon" },
+        resultSet = {
+          metadata = DEMO_META,
+          items = DEMO_ROWS,
+          hasMore = false,
+          offset = 0,
+          limit = 100,
+          count = #DEMO_ROWS,
+        },
+      }
+    elseif method == "tuning/explain" then
+      return {
+        sqlId = "d28vksja0hafz",
+        lines = {
+          "Plan hash value: 3829104412",
+          "",
+          "------------------------------------------------------------------------------------",
+          "| Id  | Operation                    | Name               | Rows  | Bytes | Cost   |",
+          "------------------------------------------------------------------------------------",
+          "|   0 | SELECT STATEMENT             |                    |     5 |   640 |      6 |",
+          "|   1 |  SORT ORDER BY               |                    |     5 |   640 |      6 |",
+          "|*  2 |   HASH JOIN                  |                    |     5 |   640 |      5 |",
+          "|   3 |    TABLE ACCESS FULL         | DEPARTMENTS        |     4 |    88 |      2 |",
+          "|   4 |    TABLE ACCESS FULL         | EMPLOYEES          |     5 |   530 |      3 |",
+          "------------------------------------------------------------------------------------",
+        },
+      }
+    end
+    return {}
+  end)
+
+  vim.cmd("tabnew " .. vim.fn.fnameescape(plugin_root() .. "/examples/demo.sql"))
+  local ws_buf = vim.api.nvim_get_current_buf()
+  local ws_win = vim.api.nvim_get_current_win()
+  vim.bo[ws_buf].filetype = "sql"
+
+  local ws = ws_api.Worksheet.new(ws_buf)
+  ws:attach(sess)
+  intellisense.attach_buffer(ws_buf)
+  vim.wo[ws_win].winbar = " %#Title#󰆼 [DEMO] Oracle 23ai@DEV_USER%* │ <leader>Qr Run │ <leader>Qt Tables │ <leader>Qk Cols │ <leader>Qe Plan │ <leader>Q? Hub"
+
+  -- Open async left Explorer + bottom Virtual Data Grid immediately!
+  tree.open_sidebar(ws_win)
+  vim.api.nvim_set_current_win(ws_win)
+  vim.api.nvim_win_set_cursor(ws_win, { 19, 0 })
+
+  local rs = conn_api.ResultSet.new({ sql = "demo" }, {
+    metadata = DEMO_META,
+    items = DEMO_ROWS,
+    hasMore = false,
+    offset = 0,
+    limit = 100,
+    count = #DEMO_ROWS,
+  })
+  grid.show(rs, {
+    elapsed_ms = 4,
+    sql_id = "d28vksja0hafz",
+    messages = { "Live Demo Sandbox active! Try: K (Record Card), m/= (Row Diff), A (Aggregates), <leader>Qt (Tables), <leader>Qk (Cols), <leader>Q? (Hub)." },
+  })
+  vim.api.nvim_set_current_win(ws_win)
+end
+
+return M
