@@ -11,12 +11,22 @@
 --   <leader>ot  Pick Table (preview)     <leader>ok  Multi-Select Columns (<Tab>)
 --   <leader>or  Run Statement at Cursor  <leader>os  Run Full Script
 --   <leader>oe  Explain Plan (P/D diff)  <leader>oh  Search SQL History
+SELECT
+    employee_id,
+    department_id,
+    first_name,
+    last_name,
+    job_title,
+    salary,
+    metadata
+FROM dev_user.employees
+FETCH FIRST 50 ROWS ONLY;
 --   <leader>oc  COMMIT                   <leader>ob  ROLLBACK
 --   <leader>od  Open in super-datatables <leader>op  Push context to super-harness
 --
 -- DataTable Grid Keys (`?` for full cheatsheet):
 --   gA / gB  ASCII ↔ UI Borders   gr / gz / gm  Rainbow / Zebra / Heatmap
---   s / S    Sort ▲ / ▼ (or click header!)      f / fv / fx / /  Filter
+--   s / S    Sort ▲ / ▼ (or click header!)      f / fv / fx / /  Filterlso 
 --   K        Record Card / JSON   m / =  Row Diff    A  Aggregates   gt Export
 -- =============================================================================
 

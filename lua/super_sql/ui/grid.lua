@@ -24,8 +24,30 @@ local BORDERS = {
 local BORDER_ORDER = { "unicode", "rounded", "heavy", "ascii" }
 
 local hl_ns = vim.api.nvim_create_namespace("super_sql_grid_hl")
-local buf_views = {} -- bufnr -> grid_state (for zero-overhead viewport decorator)
+local buf_views = {} -- bufnr -> grid_mgr (multi-tab container for zero-overhead viewport decorator)
 local decorator_ready = false
+local TAB_OFFSET = 1 -- line 1 (row 0) is the clickable Result Tab Bar
+
+local function derive_tab_title(meta_info, rs, seq)
+  if meta_info and meta_info.title and meta_info.title ~= "" then
+    return meta_info.title
+  end
+  local sql = meta_info and meta_info.sql or ""
+  if sql ~= "" then
+    local tbl = sql:match("[Ff][Rr][Oo][Mm]%s+[A-Za-z0-9_$#]+%.([A-Za-z0-9_$#]+)")
+      or sql:match("[Ff][Rr][Oo][Mm]%s+([A-Za-z0-9_$#]+)")
+    if tbl then
+      return tbl:upper():sub(1, 18)
+    end
+    if sql:upper():find("DBMS_OUTPUT") or sql:upper():match("^%s*DECLARE") or sql:upper():match("^%s*BEGIN") then
+      return "PL/SQL"
+    end
+  end
+  if rs and rs:metadata() and rs:metadata()[1] then
+    return "Result " .. tostring(seq)
+  end
+  return "Output " .. tostring(seq)
+end
 
 local function str_display(val, max_w, null_str)
   if val == nil or val == vim.NIL then
@@ -70,8 +92,9 @@ local function ensure_decorator()
       return buf_views[buf] ~= nil
     end,
     on_line = function(_, _, buf, row)
-      local gs = buf_views[buf]
-      if not gs or not gs.col_spans or #gs.col_spans == 0 then
+      local mgr = buf_views[buf]
+      local gs = mgr and mgr.tabs and mgr.tabs[mgr.active_idx]
+      if not gs then
         return
       end
       local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
@@ -79,9 +102,40 @@ local function ensure_decorator()
         return
       end
 
-      local data_end_row = 2 + #(gs.view_rows or {}) -- 0=top, 1=header, 2=sep, 3..data_end_row=data, data_end_row+1=bottom
+      -- Row 0: Clickable Multi-Tab Bar
+      if row == 0 then
+        vim.api.nvim_buf_set_extmark(buf, hl_ns, 0, 0, {
+          end_col = #line,
+          hl_group = "SuperSqlNavRule",
+          ephemeral = true,
+        })
+        for _, tsp in ipairs(mgr.tab_spans or {}) do
+          vim.api.nvim_buf_set_extmark(buf, hl_ns, 0, tsp.b_start, {
+            end_col = math.min(#line, tsp.b_end),
+            hl_group = tsp.active and "SuperSqlNavTitle" or "SuperSqlNavHint",
+            priority = 160,
+            ephemeral = true,
+          })
+          if tsp.x_start and tsp.x_end then
+            vim.api.nvim_buf_set_extmark(buf, hl_ns, 0, tsp.x_start, {
+              end_col = math.min(#line, tsp.x_end),
+              hl_group = tsp.active and "SuperSqlNavInvalid" or "SuperSqlNavHint",
+              priority = 180,
+              ephemeral = true,
+            })
+          end
+        end
+        return
+      end
+
+      if not gs.col_spans or #gs.col_spans == 0 then
+        return
+      end
+
+      local tbl_row = row - TAB_OFFSET -- 0=top border, 1=header, 2=sep, 3..=data
+      local data_end_row = 2 + #(gs.view_rows or {})
       -- Top, header-sep, and bottom border rules
-      if row == 0 or row == 2 or row == data_end_row + 1 then
+      if tbl_row == 0 or tbl_row == 2 or tbl_row == data_end_row + 1 then
         vim.api.nvim_buf_set_extmark(buf, hl_ns, row, 0, {
           end_col = #line,
           hl_group = "SuperSqlGridBorder",
@@ -91,7 +145,7 @@ local function ensure_decorator()
       end
 
       -- Footer lines below bottom border
-      if row > data_end_row + 1 then
+      if tbl_row > data_end_row + 1 then
         vim.api.nvim_buf_set_extmark(buf, hl_ns, row, 0, {
           end_col = #line,
           hl_group = "SuperSqlGridFooter",
@@ -100,13 +154,13 @@ local function ensure_decorator()
         return
       end
 
-      local spans = gs.line_spans and gs.line_spans[row + 1]
+      local spans = gs.line_spans and gs.line_spans[tbl_row + 1]
       if not spans then
         return
       end
 
-      -- Header row (row == 1)
-      if row == 1 then
+      -- Header row (tbl_row == 1)
+      if tbl_row == 1 then
         vim.api.nvim_buf_set_extmark(buf, hl_ns, row, 0, {
           end_col = #line,
           hl_group = "SuperSqlGridBorder",
@@ -124,8 +178,8 @@ local function ensure_decorator()
         return
       end
 
-      -- Data rows (row >= 3 and row <= data_end_row)
-      local data_idx = row - 2
+      -- Data rows (tbl_row >= 3 and tbl_row <= data_end_row)
+      local data_idx = tbl_row - 2
       local is_zebra = gs.zebra and ((data_idx % 2) == 0)
       if is_zebra then
         vim.api.nvim_buf_set_extmark(buf, hl_ns, row, 0, {
@@ -561,28 +615,37 @@ function M.export_text(fmt, col_keys, rows)
   return table.concat(lines, "\n")
 end
 
---- Open or refresh the flagship Virtual DataTable Viewer.
+--- Open or append a new closable tab in the bottom Virtual DataTable Viewer.
 ---@param rs? table ResultSet
 ---@param meta_info? table
 function M.show(rs, meta_info)
   ensure_decorator()
   meta_info = meta_info or {}
-  local existing = state.active_grid
+  local mgr = state.active_grid
   local buf, win
 
-  if existing and existing.buf and vim.api.nvim_buf_is_valid(existing.buf) then
-    buf = existing.buf
-    win = existing.win
+  if mgr and mgr.buf and vim.api.nvim_buf_is_valid(mgr.buf) then
+    buf = mgr.buf
+    win = mgr.win
   else
     buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].buftype = "nofile"
     vim.bo[buf].bufhidden = "hide"
     vim.bo[buf].swapfile = false
     vim.bo[buf].filetype = "supersql_grid"
+    mgr = {
+      buf = buf,
+      win = nil,
+      tabs = {},
+      active_idx = 0,
+      next_seq = 1,
+      tab_spans = {},
+      keymaps_bound = false,
+    }
   end
 
   if not win or not vim.api.nvim_win_is_valid(win) then
-    local height = math.max(9, math.floor(vim.o.lines * (config.get().ui.results.height or 0.35)))
+    local height = math.max(10, math.floor(vim.o.lines * (config.get().ui.results.height or 0.35)))
     vim.cmd("botright " .. height .. "split")
     win = vim.api.nvim_get_current_win()
     vim.api.nvim_win_set_buf(win, buf)
@@ -591,18 +654,25 @@ function M.show(rs, meta_info)
     vim.wo[win].relativenumber = false
     vim.wo[win].cursorline = true
     vim.wo[win].signcolumn = "no"
+    vim.wo[win].winhighlight = "Normal:Normal,NormalNC:Normal"
   end
 
+  mgr.win = win
+  local prev_tab = mgr.tabs[mgr.active_idx]
   local grid_cfg = (config.get().ui and config.get().ui.grid) or {}
-  local gs = {
-    buf = buf,
-    win = win,
+  local seq = mgr.next_seq
+  mgr.next_seq = seq + 1
+
+  local new_tab = {
+    seq = seq,
+    title = derive_tab_title(meta_info, rs, seq),
+    pinned_tab = false,
     rs = rs,
     meta_info = meta_info,
-    border_style = (existing and existing.border_style) or grid_cfg.border_style or "unicode",
-    rainbow = existing and existing.rainbow ~= nil and existing.rainbow or (grid_cfg.rainbow_columns ~= false),
-    zebra = existing and existing.zebra ~= nil and existing.zebra or (grid_cfg.zebra_rows ~= false),
-    heatmap = existing and existing.heatmap or (grid_cfg.heatmap == true),
+    border_style = (prev_tab and prev_tab.border_style) or grid_cfg.border_style or "unicode",
+    rainbow = prev_tab and prev_tab.rainbow ~= nil and prev_tab.rainbow or (grid_cfg.rainbow_columns ~= false),
+    zebra = prev_tab and prev_tab.zebra ~= nil and prev_tab.zebra or (grid_cfg.zebra_rows ~= false),
+    heatmap = prev_tab and prev_tab.heatmap or (grid_cfg.heatmap == true),
     filters = {},
     search = nil,
     sort = nil,
@@ -615,14 +685,65 @@ function M.show(rs, meta_info)
     line_spans = {},
     num_ranges = {},
   }
-  state.active_grid = gs
-  buf_views[buf] = gs
+
+  table.insert(mgr.tabs, new_tab)
+  mgr.active_idx = #mgr.tabs
+  -- Keep compatibility fields pointing at active tab (e.g. for `<leader>od` datatables bridge)
+  mgr.rs = new_tab.rs
+  mgr.meta_info = new_tab.meta_info
+  mgr.view_rows = new_tab.view_rows
+  mgr.col_keys = new_tab.col_keys
+  mgr.border_style = new_tab.border_style
+  mgr.rainbow = new_tab.rainbow
+  mgr.zebra = new_tab.zebra
+  state.active_grid = mgr
+  buf_views[buf] = mgr
+
+  local function active_tab()
+    return mgr.tabs[mgr.active_idx]
+  end
+
+  local function build_tab_bar()
+    local parts = {}
+    local spans = {}
+    local byte_pos = 0
+    for i, t in ipairs(mgr.tabs) do
+      if i > 1 then
+        table.insert(parts, " │ ")
+        byte_pos = byte_pos + #" │ "
+      end
+      local pin = t.pinned_tab and "📌" or ""
+      local prefix = string.format(" %s%d:%s ", pin, i, t.title)
+      local close_btn = "× "
+      local b_start = byte_pos
+      local x_start = b_start + #prefix
+      local x_end = x_start + #close_btn
+      local b_end = x_end
+      table.insert(spans, {
+        idx = i,
+        b_start = b_start,
+        b_end = b_end,
+        x_start = x_start,
+        x_end = x_end,
+        active = (i == mgr.active_idx),
+      })
+      table.insert(parts, prefix .. close_btn)
+      byte_pos = b_end
+    end
+    mgr.tab_spans = spans
+    return table.concat(parts)
+  end
 
   local function render()
     if not vim.api.nvim_buf_is_valid(buf) then return end
+    local gs = active_tab()
+    if not gs then
+      if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end
+      return
+    end
     local raw_rows = gs.rs and gs.rs:rows() or {}
     gs.view_rows = M.apply_view(raw_rows, { filters = gs.filters, search = gs.search, sort = gs.sort })
-    local lines, _, col_keys, layout = M.format_table(gs.rs, gs.meta_info, {
+    local tbl_lines, _, col_keys, layout = M.format_table(gs.rs, gs.meta_info, {
       border_style = gs.border_style,
       sort = gs.sort,
       pinned = gs.pinned,
@@ -634,12 +755,27 @@ function M.show(rs, meta_info)
     gs.col_spans = layout and layout.col_spans or {}
     gs.num_ranges = layout and layout.num_ranges or {}
 
-    local cursor = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_cursor(win) or { 4, 2 }
+    -- Sync convenience mirrors on mgr
+    mgr.rs = gs.rs
+    mgr.meta_info = gs.meta_info
+    mgr.view_rows = gs.view_rows
+    mgr.col_keys = gs.col_keys
+    mgr.border_style = gs.border_style
+    mgr.rainbow = gs.rainbow
+    mgr.zebra = gs.zebra
+
+    local tab_bar = build_tab_bar()
+    local all_lines = { tab_bar }
+    for _, l in ipairs(tbl_lines) do
+      table.insert(all_lines, l)
+    end
+
+    local cursor = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_cursor(win) or { 5, 2 }
     vim.bo[buf].modifiable = true
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, all_lines)
     vim.bo[buf].modifiable = false
     if vim.api.nvim_win_is_valid(win) then
-      local clamped_row = math.max(1, math.min(#lines, cursor[1]))
+      local clamped_row = math.max(1, math.min(#all_lines, cursor[1]))
       pcall(vim.api.nvim_win_set_cursor, win, { clamped_row, cursor[2] })
 
       local pills = {}
@@ -655,10 +791,12 @@ function M.show(rs, meta_info)
       local mode_badge = gs.border_style == "ascii" and "ASCII" or gs.border_style:upper()
       local flags = (gs.rainbow and "🌈" or "") .. (gs.zebra and "🦓" or "") .. (gs.heatmap and "🔥" or "")
       local more = (gs.rs and gs.rs:has_next()) and "+" or ""
-      local elapsed = meta_info.elapsed_ms and (tostring(meta_info.elapsed_ms) .. "ms") or ""
+      local elapsed = gs.meta_info.elapsed_ms and (tostring(gs.meta_info.elapsed_ms) .. "ms") or ""
       local pill_str = #pills > 0 and (" │ " .. table.concat(pills, " ")) or ""
       vim.wo[win].winbar = string.format(
-        " %%#Title#󰓫 DataTable%%* [%s %s] │ %d/%d%s rows %s%s │ [?]Help [f/s]Filter/Sort [gA/gB]ASCII/UI [gr/gz/gm]Colors",
+        " %%#Title#󰓫 Results (%d/%d)%%* [%s %s] │ %d/%d%s rows %s%s │ [1-9/Click]Tab [x]CloseTab [?]Help",
+        mgr.active_idx,
+        #mgr.tabs,
         mode_badge,
         flags,
         #gs.view_rows,
@@ -670,10 +808,47 @@ function M.show(rs, meta_info)
     end
   end
 
+  local function close_tab(idx)
+    idx = idx or mgr.active_idx
+    if idx < 1 or idx > #mgr.tabs then return end
+    local removed = table.remove(mgr.tabs, idx)
+    if removed and removed.rs and type(removed.rs.close) == "function" then
+      pcall(function() removed.rs:close() end)
+    end
+    if #mgr.tabs == 0 then
+      mgr.active_idx = 0
+      if vim.api.nvim_win_is_valid(win) then
+        vim.api.nvim_win_close(win, true)
+      end
+      return
+    end
+    mgr.active_idx = math.min(idx, #mgr.tabs)
+    render()
+  end
+
+  local function switch_tab(idx)
+    if idx >= 1 and idx <= #mgr.tabs then
+      mgr.active_idx = idx
+      render()
+    end
+  end
+
+  mgr.render = render
+  mgr.close_tab = close_tab
+  mgr.switch_tab = switch_tab
+
+  if mgr.keymaps_bound then
+    render()
+    return mgr
+  end
+  mgr.keymaps_bound = true
+
   local function current_cell()
-    if not vim.api.nvim_win_is_valid(win) then return nil, nil, nil end
+    local gs = active_tab()
+    if not gs or not vim.api.nvim_win_is_valid(win) then return nil, nil, nil end
     local row, col = unpack(vim.api.nvim_win_get_cursor(win))
-    local spans = gs.line_spans[row] or gs.col_spans or {}
+    local tbl_line = row - TAB_OFFSET
+    local spans = gs.line_spans[tbl_line] or gs.col_spans or {}
     local active_span = spans[1]
     for _, sp in ipairs(spans) do
       if col >= sp.b_start and col <= sp.b_end then
@@ -681,15 +856,16 @@ function M.show(rs, meta_info)
         break
       end
     end
-    local data_idx = row - 3
+    local data_idx = tbl_line - 3
     local row_obj = (data_idx >= 1 and data_idx <= #gs.view_rows) and gs.view_rows[data_idx] or nil
     return data_idx, row_obj, active_span
   end
 
   local function jump_col(delta)
-    if not vim.api.nvim_win_is_valid(win) then return end
+    local gs = active_tab()
+    if not gs or not vim.api.nvim_win_is_valid(win) then return end
     local row, col = unpack(vim.api.nvim_win_get_cursor(win))
-    local spans = gs.line_spans[row] or gs.col_spans
+    local spans = gs.line_spans[row - TAB_OFFSET] or gs.col_spans
     if not spans or #spans == 0 then return end
     local cur_i = 1
     for i, sp in ipairs(spans) do
@@ -700,7 +876,8 @@ function M.show(rs, meta_info)
   end
 
   local function toggle_sort_col(col_key, forced_dir)
-    if not col_key then return end
+    local gs = active_tab()
+    if not gs or not col_key then return end
     if forced_dir then
       gs.sort = { key = col_key, dir = forced_dir }
     elseif gs.sort and gs.sort.key == col_key then
@@ -712,9 +889,9 @@ function M.show(rs, meta_info)
   end
 
   local function show_record_card()
+    local gs = active_tab()
     local idx, row_obj, sp = current_cell()
-    if not row_obj then return end
-    -- If double-clicked / pressed on a JSON cell, pretty-print JSON directly!
+    if not gs or not row_obj then return end
     if sp and row_obj[sp.key] and type(row_obj[sp.key]) == "string" and row_obj[sp.key]:match("^%s*[%{%[]") then
       local ok_j, decoded = pcall(vim.json.decode, row_obj[sp.key])
       if ok_j then
@@ -722,14 +899,12 @@ function M.show(rs, meta_info)
         local ok_py, res = pcall(function()
           return vim.system({ "python3", "-m", "json.tool" }, { stdin = row_obj[sp.key], text = true }):wait()
         end)
-        if ok_py and res and res.code == 0 and res.stdout then
-          pretty = res.stdout
-        end
+        if ok_py and res and res.code == 0 and res.stdout then pretty = res.stdout end
         open_float(string.format("JSON Cell: %s (Row #%d)", sp.key, idx), vim.split(pretty, "\n", { plain = true }), "json")
         return
       end
     end
-    local lines = { string.format("# Record Card — Row #%d", idx), "" }
+    local lines = { string.format("# Record Card — Row #%d (%s)", idx, gs.title), "" }
     for _, m in ipairs(gs.rs:metadata()) do
       local k = m.jsonColumnName or m.columnName
       local v = row_obj[k]
@@ -739,60 +914,51 @@ function M.show(rs, meta_info)
   end
 
   local function show_cheatsheet()
+    local gs = active_tab()
+    if not gs then return end
     local lines = {
-      "# 󰓫 SuperSql DataTable Viewer — Shortcuts & Modes",
+      "# 󰓫 SuperSql Multi-Tab DataTable Viewer — Shortcuts & Modes",
       "",
       string.format(
-        "> Active State: **Border:** `%s` │ **Rainbow:** `%s` │ **Zebra:** `%s` │ **Heatmap:** `%s` │ **Filters:** `%d` │ **Sort:** `%s`",
-        gs.border_style,
-        gs.rainbow and "ON" or "OFF",
-        gs.zebra and "ON" or "OFF",
-        gs.heatmap and "ON" or "OFF",
-        #gs.filters + (gs.search and 1 or 0),
-        gs.sort and (gs.sort.key .. " " .. gs.sort.dir:upper()) or "none"
+        "> Active Tab: **%d/%d (%s)** │ **Border:** `%s` │ **Rainbow:** `%s` │ **Zebra:** `%s` │ **Heatmap:** `%s`",
+        mgr.active_idx, #mgr.tabs, gs.title, gs.border_style,
+        gs.rainbow and "ON" or "OFF", gs.zebra and "ON" or "OFF", gs.heatmap and "ON" or "OFF"
       ),
+      "",
+      "## Result Tabs (Bottom Multi-Tab Bar)",
+      "| Key / Mouse | Action |",
+      "| :--- | :--- |",
+      "| **Click Tab** or `1`–`9` or `]` / `[` | Switch between open query result tabs |",
+      "| **Click `×`** or `x` | Close active (or clicked) result tab |",
+      "| `X` | Close all other result tabs (keep current) |",
+      "| `P` | Pin / Unpin current result tab |",
+      "| `q` | Hide bottom Results pane (keeps tabs open) |",
       "",
       "## Navigation & Mouse",
       "| Key / Mouse | Action |",
       "| :--- | :--- |",
-      "| `<Tab>` / `<S-Tab>` or `L` / `H` | Hop to Next / Previous column cell |",
-      "| `gc` | Fuzzy jump directly to any column |",
+      "| `<Tab>` / `<S-Tab>` or `L` / `H` / `gc` | Hop / fuzzy-jump between columns |",
       "| `]p` | Stream next page from live Oracle cursor |",
-      "| **Left-Click Header** | Sort ascending / toggle descending on clicked column |",
-      "| **Double-Click Cell** | Open Vertical Record Card (or pretty JSON viewer) |",
+      "| **Left-Click Column Header** | Sort Ascending ▲ / Descending ▼ |",
+      "| **Double-Click Data Cell** | Vertical Record Card (or pretty JSON viewer) |",
       "",
       "## Visual Modes (ASCII / UI / Colors)",
       "| Key | Action |",
       "| :--- | :--- |",
-      "| `gA` | Toggle **ASCII Mode** (`+---+`) ↔ **UI Mode** (`┌───┐`) |",
-      "| `gB` | Cycle Border Theme (`unicode` → `rounded` → `heavy` → `ascii`) |",
-      "| `gr` | Toggle **10-Color Rainbow Columns** |",
-      "| `gz` | Toggle **Zebra Row Banding** |",
-      "| `gm` | Toggle **Numeric Quantile Heatmap** |",
+      "| `gA` / `gB` | Toggle **ASCII ↔ UI** / Cycle (`unicode` → `rounded` → `heavy` → `ascii`) |",
+      "| `gr` / `gz` / `gm` | Toggle **Rainbow Columns** / **Zebra Banding** / **Numeric Heatmap** |",
       "",
-      "## Filtering & Sorting",
+      "## Filtering, Sorting, Columns & Export",
       "| Key | Action |",
       "| :--- | :--- |",
-      "| `s` / `S` | Sort column under cursor **Ascending ▲** / **Descending ▼** |",
-      "| `f` | Filter current column (`==`, `!=`, `>`, `>=`, `<`, `<=`, `~` regex, or text) |",
-      "| `fv` / `fx` | Instant Filter `==` cell value / Exclude `!=` cell value |",
-      "| `/` | Global search filter across all columns |",
+      "| `s` / `S` | Sort column under cursor ASC ▲ / DESC ▼ |",
+      "| `f` / `fv` / `fx` / `/` | Filter expression / `==` cell / `!=` cell / Global search |",
       "| `F` / `<C-f>` | Pop last filter / Clear all filters & sort |",
-      "",
-      "## Columns, Inspection & Export",
-      "| Key | Action |",
-      "| :--- | :--- |",
-      "| `gp` | Pin / Unpin column under cursor to the left |",
-      "| `gh` / `gH` | Hide current column / Unhide all columns |",
-      "| `K` or `<CR>` | Vertical Record Card (auto pretty-prints JSON cells!) |",
-      "| `m` then `=` | Mark Row A (`m`), then Vertical Diff against Row B (`=`) |",
-      "| `A` | Column Aggregates (`Count / Distinct / Nulls / Sum / Avg / Min / Max`) |",
-      "| `y` / `Y` | Yank single cell (`y`) / Yank filtered table with headers (`Y`) |",
-      "| `gt` | Interactive Table Export Preview (`markdown`/`ascii`/`unicode`/`csv`/`json`/`insert`) |",
-      "| `gD` | Open active ResultSet in **super-datatables.nvim** (DuckDB analytics) |",
-      "| `?` / `q` | Toggle this Cheatsheet / Close DataTable Viewer |",
+      "| `gp` / `gh` / `gH` | Pin column / Hide column / Unhide all columns |",
+      "| `K` / `m`+`=` / `A` | Record Card / Two-Row Vertical Diff / Column Aggregates |",
+      "| `y` / `Y` / `gt` / `gD` | Yank cell / Yank table+headers / Export preview / super-datatables |",
     }
-    open_float("SuperSql DataTable Cheatsheet (? / q / Esc to close)", lines, "markdown")
+    open_float("SuperSql DataTable Cheatsheet (? / q / Esc)", lines, "markdown")
   end
 
   render()
@@ -801,31 +967,51 @@ function M.show(rs, meta_info)
     vim.keymap.set("n", lhs, fn, { buffer = buf, silent = true, desc = "SuperSql Grid: " .. desc })
   end
 
-  -- Close & Help
-  map("q", function() if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end end, "Close")
+  -- Result Tab management
+  for i = 1, 9 do
+    map(tostring(i), function() switch_tab(i) end, "Switch to result tab " .. i)
+  end
+  map("]", function() if #mgr.tabs > 0 then switch_tab((mgr.active_idx % #mgr.tabs) + 1) end end, "Next result tab")
+  map("[", function() if #mgr.tabs > 0 then switch_tab(((mgr.active_idx - 2) % #mgr.tabs) + 1) end end, "Previous result tab")
+  map("x", function() close_tab(mgr.active_idx) end, "Close active result tab")
+  map("X", function()
+    local cur = active_tab()
+    if not cur then return end
+    for _, t in ipairs(mgr.tabs) do
+      if t ~= cur and t.rs and type(t.rs.close) == "function" then pcall(function() t.rs:close() end) end
+    end
+    mgr.tabs = { cur }
+    mgr.active_idx = 1
+    render()
+  end, "Close all other result tabs")
+  map("P", function()
+    local gs = active_tab()
+    if gs then gs.pinned_tab = not gs.pinned_tab; render() end
+  end, "Pin / unpin result tab")
+
+  -- Hide pane & Cheatsheet
+  map("q", function() if vim.api.nvim_win_is_valid(win) then vim.api.nvim_win_close(win, true) end end, "Hide results pane")
   map("?", show_cheatsheet, "Show Cheatsheet")
 
-  -- Navigation
+  -- Column Navigation
   map("<Tab>", function() jump_col(1) end, "Next column")
   map("<S-Tab>", function() jump_col(-1) end, "Previous column")
   map("L", function() jump_col(1) end, "Next column")
   map("H", function() jump_col(-1) end, "Previous column")
   map("gc", function()
-    if #gs.col_keys == 0 then return end
+    local gs = active_tab()
+    if not gs or #gs.col_keys == 0 then return end
     vim.ui.select(gs.col_keys, { prompt = "Jump to Column:" }, function(choice)
       if not choice then return end
       local row = vim.api.nvim_win_get_cursor(win)[1]
-      local spans = gs.line_spans[row] or gs.col_spans or {}
+      local spans = gs.line_spans[row - TAB_OFFSET] or gs.col_spans or {}
       for _, sp in ipairs(spans) do
-        if sp.key == choice then
-          vim.api.nvim_win_set_cursor(win, { row, sp.b_start + 1 })
-          break
-        end
+        if sp.key == choice then vim.api.nvim_win_set_cursor(win, { row, sp.b_start + 1 }) break end
       end
     end)
   end, "Jump to column")
 
-  -- Mouse Support: Click header to sort, click cell to focus, double-click for Card/JSON
+  -- Mouse Support: Click Tab Bar (switch / close ×), Click Header (sort), Click Cell, Double-Click (Card/JSON)
   map("<LeftMouse>", function()
     local m = vim.fn.getmousepos()
     if m.winid ~= win or m.line < 1 then
@@ -833,16 +1019,30 @@ function M.show(rs, meta_info)
       return
     end
     vim.api.nvim_set_current_win(win)
-    pcall(vim.api.nvim_win_set_cursor, win, { m.line, math.max(0, m.column - 1) })
-    if m.line == 2 then
+    local col0 = math.max(0, m.column - 1)
+    if m.line == 1 then
+      for _, tsp in ipairs(mgr.tab_spans or {}) do
+        if col0 >= tsp.b_start and col0 <= tsp.b_end then
+          if col0 >= tsp.x_start and col0 <= tsp.x_end then
+            close_tab(tsp.idx)
+          else
+            switch_tab(tsp.idx)
+          end
+          return
+        end
+      end
+      return
+    end
+    pcall(vim.api.nvim_win_set_cursor, win, { m.line, col0 })
+    if m.line == (2 + TAB_OFFSET) then
       local _, _, sp = current_cell()
       if sp then toggle_sort_col(sp.key) end
     end
-  end, "Mouse click cell / sort header")
+  end, "Mouse click tab / close × / sort header / focus cell")
 
   map("<2-LeftMouse>", function()
     local m = vim.fn.getmousepos()
-    if m.winid == win and m.line >= 4 then
+    if m.winid == win and m.line >= (4 + TAB_OFFSET) then
       vim.api.nvim_set_current_win(win)
       pcall(vim.api.nvim_win_set_cursor, win, { m.line, math.max(0, m.column - 1) })
       show_record_card()
@@ -851,6 +1051,8 @@ function M.show(rs, meta_info)
 
   -- Visual Modes: ASCII / UI / Rainbow / Zebra / Heatmap
   map("gA", function()
+    local gs = active_tab()
+    if not gs then return end
     if gs.border_style == "ascii" then
       gs.border_style = gs._prev_ui_border or "unicode"
     else
@@ -861,6 +1063,8 @@ function M.show(rs, meta_info)
   end, "Toggle ASCII / UI mode")
 
   map("gB", function()
+    local gs = active_tab()
+    if not gs then return end
     local idx = 1
     for i, name in ipairs(BORDER_ORDER) do
       if name == gs.border_style then idx = i break end
@@ -869,25 +1073,19 @@ function M.show(rs, meta_info)
     render()
   end, "Cycle border theme")
 
-  map("gr", function() gs.rainbow = not gs.rainbow; render() end, "Toggle Rainbow Columns")
-  map("gz", function() gs.zebra = not gs.zebra; render() end, "Toggle Zebra Row Banding")
-  map("gm", function() gs.heatmap = not gs.heatmap; render() end, "Toggle Numeric Heatmap")
+  map("gr", function() local gs = active_tab(); if gs then gs.rainbow = not gs.rainbow; render() end end, "Toggle Rainbow Columns")
+  map("gz", function() local gs = active_tab(); if gs then gs.zebra = not gs.zebra; render() end end, "Toggle Zebra Banding")
+  map("gm", function() local gs = active_tab(); if gs then gs.heatmap = not gs.heatmap; render() end end, "Toggle Numeric Heatmap")
 
   -- Sorting
-  map("s", function()
-    local _, _, sp = current_cell()
-    if sp then toggle_sort_col(sp.key, "asc") end
-  end, "Sort Ascending ▲")
-
-  map("S", function()
-    local _, _, sp = current_cell()
-    if sp then toggle_sort_col(sp.key, "desc") end
-  end, "Sort Descending ▼")
+  map("s", function() local _, _, sp = current_cell(); if sp then toggle_sort_col(sp.key, "asc") end end, "Sort Ascending ▲")
+  map("S", function() local _, _, sp = current_cell(); if sp then toggle_sort_col(sp.key, "desc") end end, "Sort Descending ▼")
 
   -- Filtering & Global Search
   map("f", function()
+    local gs = active_tab()
     local _, _, sp = current_cell()
-    if not sp then return end
+    if not gs or not sp then return end
     local expr = vim.fn.input(string.format("Filter %s (e.g. ==val, !=val, >100, ~regex, or text): ", sp.key))
     if expr == "" then return end
     local op, val = expr:match("^([=!<>~]+)%s*(.+)$")
@@ -897,69 +1095,53 @@ function M.show(rs, meta_info)
   end, "Filter column")
 
   map("fv", function()
+    local gs = active_tab()
     local _, row_obj, sp = current_cell()
-    if not row_obj or not sp then return end
+    if not gs or not row_obj or not sp then return end
     local v = row_obj[sp.key]
     table.insert(gs.filters, { key = sp.key, op = "==", value = (v == nil or v == vim.NIL) and "<NULL>" or tostring(v) })
     render()
   end, "Quick filter == cell")
 
   map("fx", function()
+    local gs = active_tab()
     local _, row_obj, sp = current_cell()
-    if not row_obj or not sp then return end
+    if not gs or not row_obj or not sp then return end
     local v = row_obj[sp.key]
     table.insert(gs.filters, { key = sp.key, op = "!=", value = (v == nil or v == vim.NIL) and "<NULL>" or tostring(v) })
     render()
   end, "Quick exclude != cell")
 
   map("/", function()
+    local gs = active_tab()
+    if not gs then return end
     local q = vim.fn.input("Global filter across all columns: ", gs.search or "")
     gs.search = q ~= "" and q or nil
     render()
   end, "Global filter search")
 
   map("F", function()
-    if #gs.filters > 0 then
-      table.remove(gs.filters)
-    elseif gs.search then
-      gs.search = nil
-    end
+    local gs = active_tab()
+    if not gs then return end
+    if #gs.filters > 0 then table.remove(gs.filters) elseif gs.search then gs.search = nil end
     render()
   end, "Pop last filter")
 
   map("<C-f>", function()
-    gs.filters = {}
-    gs.search = nil
-    gs.sort = nil
-    render()
+    local gs = active_tab()
+    if not gs then return end
+    gs.filters = {}; gs.search = nil; gs.sort = nil; render()
   end, "Clear all filters & sort")
 
-  -- Column Management (Pin / Hide / Unhide)
-  map("gp", function()
-    local _, _, sp = current_cell()
-    if not sp then return end
-    gs.pinned[sp.key] = not gs.pinned[sp.key] or nil
-    render()
-  end, "Pin / unpin column")
-
-  map("gh", function()
-    local _, _, sp = current_cell()
-    if not sp then return end
-    gs.hidden[sp.key] = true
-    render()
-  end, "Hide column")
-
-  map("gH", function()
-    gs.hidden = {}
-    render()
-  end, "Unhide all columns")
+  -- Column Management
+  map("gp", function() local gs = active_tab(); local _, _, sp = current_cell(); if gs and sp then gs.pinned[sp.key] = not gs.pinned[sp.key] or nil; render() end end, "Pin column")
+  map("gh", function() local gs = active_tab(); local _, _, sp = current_cell(); if gs and sp then gs.hidden[sp.key] = true; render() end end, "Hide column")
+  map("gH", function() local gs = active_tab(); if gs then gs.hidden = {}; render() end end, "Unhide all columns")
 
   -- Pagination
   map("]p", function()
-    if not gs.rs or not gs.rs:has_next() then
-      vim.notify("No more rows to fetch", vim.log.levels.INFO)
-      return
-    end
+    local gs = active_tab()
+    if not gs or not gs.rs or not gs.rs:has_next() then vim.notify("No more rows to fetch", vim.log.levels.INFO) return end
     gs.rs:next(function(err)
       if err then vim.notify("Fetch next page failed: " .. (err.message or ""), vim.log.levels.ERROR) return end
       render()
@@ -969,27 +1151,26 @@ function M.show(rs, meta_info)
   -- Inspect, Vertical Row Diff, Aggregates
   map("K", show_record_card, "Vertical Record Card / JSON")
   map("<CR>", show_record_card, "Inspect cell / Record Card")
-
   map("m", function()
+    local gs = active_tab()
     local idx = current_cell()
-    if idx and idx >= 1 and idx <= #gs.view_rows then
+    if gs and idx and idx >= 1 and idx <= #gs.view_rows then
       gs.marked_row = idx
       vim.notify("Marked row #" .. idx .. " for vertical diff (press `=` on another row)", vim.log.levels.INFO)
     end
   end, "Mark row for diff")
 
   map("=", function()
+    local gs = active_tab()
     local idx, row_b = current_cell()
-    if not row_b or not gs.marked_row or not gs.view_rows[gs.marked_row] then
+    if not gs or not row_b or not gs.marked_row or not gs.view_rows[gs.marked_row] then
       vim.notify("Mark Row A first with `m`, then press `=` on Row B", vim.log.levels.WARN)
       return
     end
     local row_a = gs.view_rows[gs.marked_row]
     local lines = {
       string.format("# Vertical Row Diff: Row #%d vs Row #%d", gs.marked_row, idx),
-      "",
-      "| Column | Row #" .. gs.marked_row .. " | Row #" .. idx .. " |",
-      "| :--- | :--- | :--- |",
+      "", "| Column | Row #" .. gs.marked_row .. " | Row #" .. idx .. " |", "| :--- | :--- | :--- |",
     }
     local diffs = 0
     for _, m in ipairs(gs.rs:metadata()) do
@@ -1006,13 +1187,13 @@ function M.show(rs, meta_info)
   end, "Two-Row Vertical Diff")
 
   map("A", function()
+    local gs = active_tab()
     local _, _, sp = current_cell()
-    local col_key = sp and sp.key or gs.col_keys[1]
-    if not col_key then return end
+    local col_key = (sp and sp.key) or (gs and gs.col_keys[1])
+    if not gs or not col_key then return end
     local agg = M.column_aggregates(gs.view_rows, col_key)
     local lines = {
-      "# Column Aggregates: `" .. col_key .. "`",
-      "",
+      "# Column Aggregates: `" .. col_key .. "`", "",
       string.format("- **Count**: %d", agg.count),
       string.format("- **Distinct**: %d", agg.distinct),
       string.format("- **Nulls**: %d", agg.nulls),
@@ -1036,13 +1217,12 @@ function M.show(rs, meta_info)
   end, "Yank cell")
 
   map("Y", function()
-    if #gs.col_keys == 0 then return end
+    local gs = active_tab()
+    if not gs or #gs.col_keys == 0 then return end
     local out = { table.concat(gs.col_keys, "\t") }
     for _, r in ipairs(gs.view_rows) do
       local vals = {}
-      for _, c in ipairs(gs.col_keys) do
-        table.insert(vals, r[c] == nil and "" or tostring(r[c]))
-      end
+      for _, c in ipairs(gs.col_keys) do table.insert(vals, r[c] == nil and "" or tostring(r[c])) end
       table.insert(out, table.concat(vals, "\t"))
     end
     vim.fn.setreg("+", table.concat(out, "\n"))
@@ -1050,6 +1230,8 @@ function M.show(rs, meta_info)
   end, "Yank filtered table with headers")
 
   map("gt", function()
+    local gs = active_tab()
+    if not gs then return end
     local styles = { "markdown", "ascii", "unicode", "csv", "json", "insert" }
     local cur_fmt = "markdown"
     local text = M.export_text(cur_fmt, gs.col_keys, gs.view_rows)
@@ -1062,27 +1244,20 @@ function M.show(rs, meta_info)
       vim.api.nvim_win_set_config(fwin, { title = " Export [" .. cur_fmt:upper() .. "] ([1-6]Style  [y]Yank  [q]Close) " })
     end
     local extra = {
-      y = function()
-        vim.fn.setreg("+", text)
-        vim.notify("Yanked " .. cur_fmt:upper() .. " export to clipboard (+)", vim.log.levels.INFO)
-      end,
+      y = function() vim.fn.setreg("+", text); vim.notify("Yanked " .. cur_fmt:upper() .. " export to clipboard (+)", vim.log.levels.INFO) end,
     }
     for i, st_name in ipairs(styles) do
-      extra[tostring(i)] = function(fb, fw)
-        cur_fmt = st_name
-        redraw(fb, fw)
-      end
+      extra[tostring(i)] = function(fb, fw) cur_fmt = st_name; redraw(fb, fw) end
     end
     open_float("Export [MARKDOWN] ([1]md [2]ascii [3]unicode [4]csv [5]json [6]sql [y]Yank)", vim.split(text, "\n", { plain = true }), "markdown", extra)
   end, "Multi-style export preview")
 
   map("gD", function()
-    if gs.rs then
-      require("super_sql.integrations.super_datatables").open_result_set(gs.rs, gs.meta_info)
-    end
+    local gs = active_tab()
+    if gs and gs.rs then require("super_sql.integrations.super_datatables").open_result_set(gs.rs, gs.meta_info) end
   end, "Open in super-datatables.nvim")
 
-  return gs
+  return mgr
 end
 
 return M

@@ -382,9 +382,10 @@ function M.open()
     count = #DEMO_ROWS,
   })
   grid.show(rs, {
+    title = "EMPLOYEES",
     elapsed_ms = 4,
     sql_id = "d28vksja0hafz",
-    messages = { "Live Demo Sandbox active! Try: K (Record Card), m/= (Row Diff), A (Aggregates), <leader>Qt (Tables), <leader>Qk (Cols), <leader>Q? (Hub)." },
+    messages = { "Click ▶ on any query (or <C-CR>/<leader>or) to open more closable result tabs below! Press x or click × to close a tab." },
   })
   vim.api.nvim_set_current_win(ws_win)
 end

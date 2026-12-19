@@ -228,6 +228,20 @@ test("6. Virtual DataTable Viewer: ASCII/UI borders, filters, sorting, pin/hide,
   assert_eq(agg.nulls, 1, "nulls")
   assert_eq(agg.sum, 300, "sum")
   assert_eq(agg.avg, 150, "avg")
+
+  -- Multi-tab bottom DataTable: append 2 tabs, switch, close tab 1
+  local mgr = grid.show(fake_rs, { title = "EMPLOYEES" })
+  assert_eq(#mgr.tabs, 1, "tab 1 added")
+  mgr = grid.show(fake_rs, { title = "ORDERS" })
+  assert_eq(#mgr.tabs, 2, "tab 2 appended")
+  assert_eq(mgr.active_idx, 2, "active tab is newest")
+  mgr.switch_tab(1)
+  assert_eq(mgr.active_idx, 1, "switched to tab 1")
+  mgr.close_tab(1)
+  assert_eq(#mgr.tabs, 1, "tab 1 closed cleanly")
+  assert_eq(mgr.tabs[1].title, "ORDERS", "remaining tab is ORDERS")
+  mgr.close_tab(1)
+  assert_eq(#mgr.tabs, 0, "all tabs closed")
 end)
 
 test("7. Lua L1 cache coalescing & async blink.cmp provider", function()

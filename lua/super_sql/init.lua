@@ -234,6 +234,7 @@ function M.run_sql(sql, bufnr, stmt_start_line)
           gutter.set_status(bufnr, stmt_start_line, "ok")
         end
         grid.show(rs, {
+          sql = prep.statementText or sql,
           elapsed_ms = raw_stmt and raw_stmt.elapsedMs,
           sql_id = raw_stmt and raw_stmt.statementSqlId,
           formatted_output = raw_stmt and raw_stmt.formattedOutput,
