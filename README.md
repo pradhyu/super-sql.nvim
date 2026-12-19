@@ -50,8 +50,12 @@ Zero-lag async fuzzy table picker backed by Lua L1 stale-while-revalidate cachin
 - **Zero-Compromise Performance**:
   - `0ms` Neovim startup overhead (lazy-loaded on `ft`/`cmd`/`<leader>o*`).
   - Lua L1 stale-while-revalidate cache (`< 1µs` hits) + background pre-warm on `session/connect` + ephemeral viewport-only `nvim_set_decoration_provider` grid highlighting.
-- **Clickable `▶` Play Button Gutter & `;`-Statement Execution**:
+- **Clickable `▶` Play Button Gutter, Collapsible Inline Outcomes & `;`-Statement Execution**:
   - Pure-Lua statement scanner (`< 0.2ms`) places `▶` signs on every SQL statement & PL/SQL block; click `▶`, press `<C-CR>`, or press `<leader>or` to run only the statement under cursor.
+  - **Collapsible Inline Query Outcomes (`<leader>oz` / `<leader>ov`)**: Keeps Rainbow-formatted results right below each executed query via `virt_lines` (zero file modifications on disk!) and collapses them to a single summary pill on demand.
+- **Per-File Datasource Selection (Telescope) & Oracle `.sqlnb` Notebooks**:
+  - Choose an independent Oracle datasource per `.sql` / `.sqlnb` file via **Telescope** (`<leader>oa` — `<CR>` attach & remember per file, `<C-r>` attach + run, `<C-w>` pin `-- @connection:`), persisted automatically per file path.
+  - **Oracle SQL Developer `.sqlnb` Notebooks** (`25.2+` compatible): Open `*.sqlnb` files as editable Markdown + fenced ```` ```sql ```` cells with clickable `▶` Play Buttons, inline collapsible outputs, `:SuperSql notebook run-all`, and clean `:w` JSON round-trip (try `:SuperSql notebook demo`).
 - **Ecosystem Bridges**:
   - **`snacks.nvim`** primary async pickers + **`telescope.nvim`** extension + **`neo-tree.nvim`** source.
   - **`blink.cmp`** native async Oracle SQL completion provider (`hybrid` / `on_demand` / `auto`, alias columns & FK-aware `JOIN ... ON`).
@@ -70,15 +74,18 @@ Zero-lag async fuzzy table picker backed by Lua L1 stale-while-revalidate cachin
   main = "super_sql",
   cmd = { "SuperSql", "SuperSqlReload" },
   ft = { "sql", "plsql" },
+  event = { "BufReadPre *.sqlnb", "BufNewFile *.sqlnb" },
   keys = {
     { "<leader>oi", "<cmd>SuperSql ide<cr>", desc = "Oracle: Toggle Snappy SQL IDE" },
     { "<leader>om", "<cmd>SuperSql hub<cr>", desc = "Oracle: Action Menu (Snacks)" },
     { "<leader>oo", "<cmd>SuperSql tree<cr>", desc = "Oracle: Toggle Schema Explorer" },
-    { "<leader>oa", "<cmd>SuperSql pick connections<cr>", desc = "Oracle: Pick / Attach Connection" },
+    { "<leader>oa", "<cmd>SuperSql datasource<cr>", desc = "Oracle: Pick Datasource for File (Telescope)" },
     { "<leader>ot", "<cmd>SuperSql pick tables<cr>", desc = "Oracle: Pick Table / View" },
     { "<leader>ok", "<cmd>SuperSql pick columns<cr>", desc = "Oracle: Multi-Select Columns" },
-    { "<leader>or", "<cmd>SuperSql run<cr>", desc = "Oracle: Run Statement (ends with ;)" },
+    { "<leader>or", "<cmd>SuperSql run<cr>", desc = "Oracle: Run Statement / Cell" },
     { "<leader>os", "<cmd>SuperSql run-script<cr>", desc = "Oracle: Run Full Script" },
+    { "<leader>oz", "<cmd>SuperSql inline collapse<cr>", desc = "Oracle: Collapse/Expand Inline Result" },
+    { "<leader>ov", "<cmd>SuperSql inline toggle<cr>", desc = "Oracle: Toggle Inline Results ON/OFF" },
     { "<leader>oe", "<cmd>SuperSql explain<cr>", desc = "Oracle: Explain Plan" },
     { "<leader>oh", "<cmd>SuperSql history<cr>", desc = "Oracle: SQL History" },
     { "<leader>oc", "<cmd>SuperSql commit<cr>", desc = "Oracle: COMMIT" },
