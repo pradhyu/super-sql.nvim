@@ -74,7 +74,7 @@ function M.check()
     { "telescope", "telescope.nvim fuzzy pickers (databases, tables, columns, history)" },
     { "super_datatables", "super-datatables.nvim 2D virtual table & DuckDB analytics bridge" },
     { "super_json", "super-json.nvim JSON/CLOB cell inspector bridge" },
-    { "super_harness", "super-harness.nvim AI agent context bridge (<leader>QI)" },
+    { "super_harness", "super-harness.nvim AI agent context bridge (<leader>op)" },
   }
   for _, c in ipairs(checks) do
     local ok = pcall(require, c[1])

@@ -338,7 +338,7 @@ function M.run_script(force_sqlcl)
   local bufnr = vim.api.nvim_get_current_buf()
   local sess, ws = resolve_active_session(bufnr)
   if not sess then
-    vim.notify("Attach a connection first (<leader>Qa)", vim.log.levels.WARN)
+    vim.notify("Attach a connection first (<leader>oa)", vim.log.levels.WARN)
     return
   end
   local sql = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
@@ -365,7 +365,7 @@ function M.explain_plan()
   local bufnr = vim.api.nvim_get_current_buf()
   local sess = resolve_active_session(bufnr)
   if not sess then
-    vim.notify("Attach a connection first (<leader>Qa)", vim.log.levels.WARN)
+    vim.notify("Attach a connection first (<leader>oa)", vim.log.levels.WARN)
     return
   end
   local full_sql = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
@@ -384,7 +384,7 @@ end
 function M.search_source(pattern)
   local sess = resolve_active_session()
   if not sess then
-    vim.notify("Attach a connection first (<leader>Qa)", vim.log.levels.WARN)
+    vim.notify("Attach a connection first (<leader>oa)", vim.log.levels.WARN)
     return
   end
   if not pattern or pattern == "" then
@@ -413,7 +413,7 @@ end
 function M.show_erd(table_name)
   local sess = resolve_active_session()
   if not sess then
-    vim.notify("Attach a connection first (<leader>Qa)", vim.log.levels.WARN)
+    vim.notify("Attach a connection first (<leader>oa)", vim.log.levels.WARN)
     return
   end
   rpc.request("catalog/erd", { sessionId = sess.id, table = table_name }, function(err, res)
@@ -437,7 +437,7 @@ end
 function M.invalid_objects()
   local sess = resolve_active_session()
   if not sess then
-    vim.notify("Attach a connection first (<leader>Qa)", vim.log.levels.WARN)
+    vim.notify("Attach a connection first (<leader>oa)", vim.log.levels.WARN)
     return
   end
   local items = rpc.request_sync("catalog/invalid_objects", { sessionId = sess.id }, 8000) or {}

@@ -62,7 +62,7 @@ local function snacks_md_preview(ctx, lines, ft)
   ctx.preview:highlight({ ft = ft or "markdown" })
 end
 
---- 1. Database / Connection Picker (`<leader>Qa`) — 100% async
+--- 1. Database / Connection Picker (`<leader>oa`) — 100% async
 function M.pick_connection(opts)
   opts = opts or {}
   local origin_win = vim.api.nvim_get_current_win()
@@ -320,14 +320,14 @@ function M.pick_connection(opts)
   end)
 end
 
---- 2. Context-Aware Multi-Select Column Picker (`<leader>Qk`) — 100% async
+--- 2. Context-Aware Multi-Select Column Picker (`<leader>ok`) — 100% async
 function M.pick_columns(opts)
   opts = opts or {}
   local origin_win = vim.api.nvim_get_current_win()
   local origin_buf = vim.api.nvim_get_current_buf()
   local sess = active_session()
   if not sess then
-    vim.notify("Attach a connection first (<leader>Qa)", vim.log.levels.WARN)
+    vim.notify("Attach a connection first (<leader>oa)", vim.log.levels.WARN)
     return
   end
 
@@ -509,13 +509,13 @@ function M.pick_columns(opts)
   end)
 end
 
---- 3. Table & View Picker (`<leader>Qt`) — 100% async with L1 cache & live column preview
+--- 3. Table & View Picker (`<leader>ot`) — 100% async with L1 cache & live column preview
 function M.pick_table(opts)
   opts = opts or {}
   local origin_win = vim.api.nvim_get_current_win()
   local sess = active_session()
   if not sess then
-    vim.notify("Attach a connection first (<leader>Qa)", vim.log.levels.WARN)
+    vim.notify("Attach a connection first (<leader>oa)", vim.log.levels.WARN)
     return
   end
 
@@ -666,11 +666,11 @@ function M.pick_table(opts)
   end)
 end
 
---- 4. All Schema Objects Picker (`<leader>Qf`) — 100% async
+--- 4. All Schema Objects Picker (`<leader>of`) — 100% async
 function M.pick_objects()
   local sess = active_session()
   if not sess then
-    vim.notify("Attach a connection first (<leader>Qa)", vim.log.levels.WARN)
+    vim.notify("Attach a connection first (<leader>oa)", vim.log.levels.WARN)
     return
   end
   local ckey = (sess.connection_id or sess.id) .. ":objects:" .. (sess.schema or "")
@@ -713,7 +713,7 @@ function M.pick_objects()
   end)
 end
 
---- 5. SQL History Picker (`<leader>Qh`) — instant local JSONL + live syntax preview
+--- 5. SQL History Picker (`<leader>oh`) — instant local JSONL + live syntax preview
 function M.pick_history(opts)
   opts = opts or {}
   local origin_win = vim.api.nvim_get_current_win()
@@ -772,7 +772,7 @@ function M.pick_history(opts)
   end)
 end
 
---- 6. Snappy SQL IDE Action Hub (`<leader>Q?` / `:SuperSql hub`)
+--- 6. Snappy SQL IDE Action Hub (`<leader>om` / `:SuperSql hub`)
 function M.hub()
   local actions_list = {
     { label = "󰍹  Open Snappy SQL IDE Workspace", cmd = "ide", key = "<leader>oi" },

@@ -1,4 +1,4 @@
---- Snappy Multi-Pane SQL IDE Workspace (`:SuperSql ide` / `<leader>Qi`).
+--- Snappy Multi-Pane SQL IDE Workspace (`:SuperSql ide` / `<leader>oi`).
 --- Opens a dedicated tabpage with: Left Async Schema Explorer + Center Worksheet + Bottom Virtual Grid.
 
 local config = require("super_sql.config")

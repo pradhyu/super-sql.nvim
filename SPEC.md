@@ -1,7 +1,7 @@
 # super-sql.nvim
-### The Oracle SQL Developer & PL/SQL IDE for Neovim
+### Multi-Database SQL Developer & PL/SQL IDE for Neovim (Oracle, PostgreSQL, MySQL/MariaDB & SQLite)
 
-> **Vision**: Bring the complete power of **Oracle SQL Developer Extension for VS Code** ([`oracle/sql-developer-vscode`](https://github.com/oracle/sql-developer-vscode), v25.x–26.x) natively into Neovim—built directly on top of Oracle's official extension API & domain model (`@oracle/sql-developer-api` v25.2.0), powered by a fast **Dual-Engine Daemon** (`python-oracledb` Thin Mode + optional `sqlcl` Script Runner), designed from day one around purpose-built Neovim workflows (**`neo-tree.nvim` native source**, **`telescope.nvim` / `snacks.picker` fuzzy pickers** for databases, tables, and columns, and **on-demand / hybrid schema IntelliSense**), and seamlessly integrated with the `super-*.nvim` ecosystem (`super-datatables.nvim`, `super-json.nvim`, `super-harness.nvim`).
+> **Vision**: Bring the complete power of **Oracle SQL Developer Extension for VS Code** ([`oracle/sql-developer-vscode`](https://github.com/oracle/sql-developer-vscode), v25.x–26.x) natively into Neovim—built directly on top of Oracle's official extension API & domain model (`@oracle/sql-developer-api` v25.2.0), powered by a fast **Pluggable Multi-Database Python Daemon** (`python-oracledb` Thin Mode, `psycopg` 3, `pymysql`, stdlib `sqlite3`, plus optional `sqlcl` Script Runner), designed from day one around purpose-built Neovim workflows (**Snacks.picker / Telescope fuzzy pickers**, **vivid async SQL Explorer + `neo-tree.nvim` source**, **clickable `▶` Play Button gutter**, **Multi-Tab Rainbow DataTable Viewer**, **5-Tab Table Browser**, **collapsible inline query outcomes**, **Oracle `.sqlnb` Notebooks**, and **on-demand / hybrid schema IntelliSense**), and seamlessly integrated with `super-datatables.nvim`, `super-json.nvim`, and `super-harness.nvim`.
 
 ---
 
@@ -187,29 +187,31 @@ Mirrors `Api`, `Connections`, `Connection`, `ConnectionSession`, `ResultSet`, `W
                         v                                       v
 +--------------------------------------------+  +------------------------------------------------+
 | PRIMARY ENGINE: supersql-daemon (Python 3) |  | SECONDARY ENGINE: SQLcl Bridge (Optional)      |
-| - python-oracledb (Thin Mode default;      |  | - Persistent `sql /nolog` PTY/worker           |
-|   optional Thick Mode w/ Instant Client)   |  | - Full SQL*Plus / SQLcl scripting:             |
-| - Persistent Session Pool & Txn Tracking   |  |   @, @@, SET, SPOOL, LOAD, DDL, INFO,          |
-| - Server-Side Paginated Cursors            |  |   LIQUIBASE, FORMAT, APEX, CTAS                |
-| - SQL Lexer/Parser (`prepareSql` + SQL_ID) |  | - Shared `~/.DBTools/connections.json`         |
-| - Oracle Data Dictionary & Catalog Cache   |  | - Native SQLcl MCP Server (`sql -mcp`)         |
-| - ORA-xxxxx Cause/Action Enrichment        |  +-----------------------+------------------------+
-| - EXPLAIN PLAN / DBMS_XPLAN / AutoTrace    |                          |
-| - Optional `supersql-mcp` Server           |                          |
+| - Pluggable Dialects:                      |  | - Persistent `sql /nolog` PTY/worker           |
+|   • Oracle (python-oracledb Thin/Thick)    |  | - Full SQL*Plus / SQLcl scripting:             |
+|   • PostgreSQL (psycopg 3 + RAISE NOTICE)  |  |   @, @@, SET, SPOOL, LOAD, DDL, INFO,          |
+|   • MySQL/MariaDB (pymysql)                |  |   LIQUIBASE, FORMAT, APEX, CTAS                |
+|   • SQLite (stdlib sqlite3)                |  | - Shared `~/.DBTools/connections.json`         |
+| - Persistent Session Pool & Txn Tracking   |  | - Native SQLcl MCP Server (`sql -mcp`)         |
+| - Server-Side Paginated Cursors            |  +-----------------------+------------------------+
+| - SQL Lexer/Parser (`prepareSql` + SQL_ID) |                          |
+| - Cached Data Dictionary & Catalog Graph   |                          |
+| - AES-256-GCM Encrypted Credential Vault   |                          |
+| - Dialect Error Enrichment & Explain Plan  |                          |
 +----------------------+---------------------+                          |
                        |                                                |
                        +------------------------+-----------------------+
                                                 v
                     +-------------------------------------------------------+
-                    |       Oracle Database (12c / 19c / 21c / 23ai)        |
-                    |  Basic / TNS / Cloud Wallet / Kerberos / Entra / SSL  |
+                    |  Oracle (12c-23ai) | PostgreSQL | MySQL/MariaDB | SQLite  |
+                    |  Basic / TNS / Cloud Wallet / SSL / Local SQLite File     |
                     +-------------------------------------------------------+
 ```
 
-### 4.1 Why Dual-Engine?
-- **Primary Engine (`python-oracledb` Thin Mode)** handles **95% of interactive work** with sub-50ms warm latency and zero Oracle Instant Client / JVM dependencies: DQL queries, server-side paginated cursors, all 29 bind variable types (`OUT`, `REFCURSOR`, `CLOB`/`BLOB`, `JSON`, `XML`), transactional DML, schema tree browsing, LSP completion metadata, Explain Plan / AutoTrace, PL/SQL compile & error fetching, and safe cell editing.
-- **Secondary Engine (`sqlcl`)** activates transparently when `engine = "auto"` detects SQL*Plus/SQLcl directives (`@`, `@@`, `SPOOL`, `SET`, `LOAD`, `LIQUIBASE`, `INFO`, `DDL`, `APEX`, `CTAS`) or when explicitly invoked via `:SuperSql run-sqlcl`—guaranteeing **100% SQLcl / SQL Developer script parity**.
-- **Zero-Config Bootstrap**: On first run (or `:SuperSql bootstrap`), `super-sql.nvim` creates an isolated Python virtualenv at `vim.fn.stdpath("data") .. "/super-sql/venv"` (using `uv` if available, else `python3 -m venv`) and installs `oracledb`, with full diagnostics in `:checkhealth super_sql`.
+### 4.1 Why Pluggable Multi-Database + Dual-Engine?
+- **Primary Engine (`supersql-daemon` in Python 3)** handles **95% of interactive work** with sub-50ms warm latency and zero Instant Client / JVM dependencies across **Oracle** (`python-oracledb` Thin Mode), **PostgreSQL** (`psycopg` 3), **MySQL / MariaDB** (`pymysql`), and **SQLite** (stdlib `sqlite3`): DQL queries, server-side paginated cursors, all 29 Oracle bind types (`OUT`, `REFCURSOR`, `CLOB`/`BLOB`, `JSON`, `XML`) + safe `:bind` → `%(bind)s` translation for PG/MySQL, `DBMS_OUTPUT` & PG `RAISE NOTICE`, transactional DML, schema tree browsing, LSP completion metadata, Explain Plan, and PL/SQL compile/error fetching.
+- **Secondary Engine (`sqlcl`)** activates transparently for Oracle when `engine = "auto"` detects SQL*Plus/SQLcl directives (`@`, `@@`, `SPOOL`, `SET`, `LOAD`, `LIQUIBASE`, `INFO`, `DDL`, `APEX`, `CTAS`) or when explicitly invoked via `:SuperSql run-sqlcl`.
+- **Zero-Config Bootstrap**: On first run (or `:SuperSql bootstrap`), `super-sql.nvim` creates an isolated Python virtualenv at `vim.fn.stdpath("data") .. "/super-sql/venv"` (using `uv` if available, else `python3 -m venv`) and installs `oracledb`, `cryptography`, `psycopg[binary]`, and `pymysql`, with full driver diagnostics in `:checkhealth super_sql`.
 
 ### 4.2 Query Execution & Cancellation Lifecycle
 
@@ -218,9 +220,9 @@ sequenceDiagram
     participant User as Neovim Worksheet
     participant Lua as super-sql.nvim (Lua)
     participant Daemon as supersql-daemon (Python)
-    participant DB as Oracle Database
+    participant DB as Database (Oracle/PG/MySQL/SQLite)
 
-    User->>Lua: Run Statement (<leader>Qr)
+    User->>Lua: Run Statement (<leader>or / <C-CR> / Click ▶)
     Lua->>Daemon: rpc: sql/prepare { sql, position }
     Daemon-->>Lua: SuperSqlPrepareResponse (type, range, sql_id, binds, substs)
     opt Binds or Substitutions Present
@@ -234,15 +236,15 @@ sequenceDiagram
     Lua->>User: Fire User:SuperSqlWillExecuteCommand + flash statement range
     Lua->>Daemon: rpc: query/execute { session_id, sql, binds, page_size, req_id }
     Daemon->>DB: cursor.execute() + fetchmany(page_size)
-    alt User Presses <leader>Qx (Cancel)
+    alt User Presses <leader>ox (Cancel)
         User->>Lua: Cancel Request
         Lua->>Daemon: rpc: query/cancel { session_id, req_id }
-        Daemon->>DB: connection.cancel() (OOB Break)
-        DB-->>Daemon: ORA-01013: user requested cancel
+        Daemon->>DB: dialect.cancel(conn) (OOB Break / Interrupt)
+        DB-->>Daemon: Query cancelled
     end
-    DB-->>Daemon: Rows + Metadata + DBMS_OUTPUT + Txn Status
+    DB-->>Daemon: Rows + Metadata + DBMS_OUTPUT/NOTICE + Txn Status
     Daemon-->>Lua: ResultSetHandle (cursor_id, rows, metadata, has_more, elapsed_ms)
-    Lua->>User: Render Result Grid (+ optional super-datatables) & fire SuperSqlDidExecuteCommand
+    Lua->>User: Render Multi-Tab Result Grid + Collapsible Inline Result (<leader>oz)
     opt User Scrolls / Pages Forward
         User->>Lua: Load Next Page (]p / auto-fetch)
         Lua->>Daemon: rpc: cursor/next { cursor_id, page_size }
@@ -293,25 +295,25 @@ sequenceDiagram
 
 ---
 
-### Pillar II: SQL Worksheets, `prepareSql` & Script Execution
+### Pillar II: SQL Worksheets, Play Gutter, Per-File Datasources, Collapsible Inline Outcomes & Script Execution
 
-1. **Worksheet Lifecycle & Session Binding**:
-   - Any SQL/PLSQL buffer (`sql`, `plsql`, `supersql`) attaches to a connection via `:SuperSql attach` (`<leader>Qa`) or opens fresh via `:SuperSql worksheet [conn]`.
+1. **Worksheet Lifecycle & Per-File Datasource Binding**:
+   - Any `.sql`, `.plsql`, or `.sqlnb` buffer attaches to an independent datasource (Oracle, PostgreSQL, MySQL, or SQLite) via **Telescope** (`:SuperSql datasource` / `<leader>oa`) or opens fresh via `:SuperSql worksheet [conn]` (`<leader>on`).
+   - **Per-File Binding Persistence (`core/file_bindings.lua`)**: Automatically remembers the selected datasource per file path across sessions (`file_bindings.json`) and honors explicit `-- @connection: <conn_id>` header directives (`<C-w>` inside Telescope).
    - **Session Modes**: `per_worksheet` (isolated `ConnectionSession` per worksheet so long queries never block browsing) or `shared` (connection's primary session).
-   - **Live Worksheet Winbar**: `[● PROD-RO | HR@ORCLPDB1 | TXN: clean | 14ms | 100 rows]`.
+   - **Live Worksheet Winbar**: `󰆼 [ORA:DEV] Local Oracle 23ai Docker@DEV_USER` / `󰆼 [PG:DEV] Local Postgres@public │ TXN:2*`.
 
-2. **Smart `prepareSql` Statement Analyzer**:
-   - Accurately resolves the statement under cursor—handling semicolons inside quotes/comments, `q'[...]'` alternative quotes, `WITH` CTEs, PL/SQL `BEGIN ... END;` / `DECLARE ... END;` blocks terminated by `/`, and `CREATE OR REPLACE ... /`.
-   - Briefly flashes the detected statement range (`SuperSqlExecFlash`).
-   - Classifies statement (`SuperSqlStatementType`) and computes Oracle's canonical 13-char **`SQL_ID`** (for direct correlation with `V$SQL`, `DBMS_XPLAN.DISPLAY_CURSOR`, and `V$SQL_MONITOR`).
-   - Extracts all **`:bind_vars`** (29 Oracle `BindDataType`s, `IN`/`OUT`/`INOUT`/`RETURNING`) and **`&`/`&&`/`DEFINE`/`ACCEPT` substitutions** (honoring `EchoMode.HIDDEN`).
-   - Opens a Vim-editable floating Bind/Substitution prompt pre-filled from session memory.
+2. **Pure-Lua Statement Splitter (`core/statement.lua`) & Clickable `▶` Play Button Gutter (`ui/gutter.lua`)**:
+   - Sub-0.2ms pure-Lua scanner locates every `;`-terminated SQL statement and `/`-terminated PL/SQL block (respecting `--`, `/*...*/`, `'...'`, `"..."`, and Oracle `q'[...]'` quotes).
+   - Places a clickable **`▶` Play Button sign** in the gutter on the start line of every statement/cell — left-click `▶`, press `<C-CR>`, or press `<leader>or` to execute only that query, with live status icons (`⏳` running, `✓` ok, `✗` error).
+   - Daemon `prepareSql` classifies statement (`SuperSqlStatementType`), computes Oracle's canonical 13-char **`SQL_ID`**, extracts `:bind_vars` & `&`/`&&`/`ACCEPT` substitutions, and opens a Vim-editable Bind/Substitution modal pre-filled from session memory.
 
-3. **Execution Modes**:
-   - **Run Statement (`<leader>Qr` / `<C-CR>`)**: Executes statement at cursor or visual selection via `oracledb` -> renders Result Grid (DQL / `OUT SYS_REFCURSOR`) or Script Output + `DBMS_OUTPUT` (DML/DDL/PLSQL).
-   - **Run Script (`<leader>QR` / `<F5>`)**: Runs full buffer/selection sequentially. Auto-routes SQL*Plus/SQLcl directives (`@`, `@@`, `SET`, `SPOOL`, `LOAD`, `LIQUIBASE`, `INFO`, `DDL`, `APEX`) to the **SQLcl Engine**, or runs pure SQL/PLSQL blocks natively with per-statement timing and exact error line mapping.
-   - **Cancel In-Flight Query (`<leader>Qx`)**: Issues out-of-band `connection.cancel()` without killing the session.
-   - **Transaction & Session Controls**: `:SuperSql commit` (`<leader>Qc`), `:SuperSql rollback` (`<leader>QX`), `DBMS_OUTPUT` viewer, and `ALTER SESSION SET CURRENT_SCHEMA` quick switcher.
+3. **Execution Modes & Collapsible Inline Query Outcomes (`ui/inline_result.lua`)**:
+   - **Run Statement (`<leader>or` / `<C-CR>` / Click `▶`)**: Executes statement at cursor or visual selection -> appends a closable tab in the bottom Multi-Tab Result Grid AND optionally renders a **collapsible inline virtual-lines outcome** right beneath the query (zero edits to the file on disk!).
+   - **Collapsible Inline Outcomes (`<leader>oz` collapse/expand, `<leader>ov` toggle ON/OFF)**: Inspect multiple query outputs right inside the buffer; fold any result down to a compact `▸ ✓ 5 rows · 12ms` summary pill.
+   - **Run Script (`<leader>os`)**: Runs full buffer/selection sequentially. Auto-routes Oracle SQL*Plus/SQLcl directives (`@`, `@@`, `SET`, `SPOOL`, `LOAD`, `LIQUIBASE`, `INFO`, `DDL`, `APEX`) to the **SQLcl Engine**, or runs pure SQL/PLSQL blocks natively with per-statement timing and exact error line mapping.
+   - **Cancel In-Flight Query (`<leader>ox`)**: Issues out-of-band cancel (`connection.cancel()` / `conn.interrupt()`) without killing the session.
+   - **Transaction & Session Controls**: `:SuperSql commit` (`<leader>oc`), `:SuperSql rollback` (`<leader>ob`), `DBMS_OUTPUT` / PostgreSQL `RAISE NOTICE` viewer, and `ALTER SESSION SET CURRENT_SCHEMA`.
 
 ---
 
@@ -319,15 +321,14 @@ sequenceDiagram
 
 `super-sql.nvim` provides a two-tier result presentation layer designed specifically for the `super-*.nvim` suite:
 
-1. **Built-in Standalone Virtual Data Grid (`lua/super_sql/ui/grid.lua`)**:
+1. **Built-in Multi-Tab Standalone Virtual Data Grid (`lua/super_sql/ui/grid.lua`)**:
    - Zero external plugin dependencies; streams pages lazily from live daemon cursors (`pageSize = 100` default) via `ResultSet.has_next()` / `next()`.
-   - Sticky header winbar, right-aligned numbers, distinct highlight groups for `<NULL>`, timestamps, 23ai booleans, and truncated LOBs (`[CLOB 14.2 KB]`, `[BLOB 84 KB]`, `[JSON {...}]`).
-   - Cell/column navigation (`<Tab>`/`<S-Tab>`/`H`/`L`), **Single-Record Vertical Card (`K` / `v`)** (transposes wide Oracle tables into `COLUMN | TYPE | VALUE`), multi-result tabs (`gt`/`gT` for multi-`SELECT` scripts or `OUT SYS_REFCURSOR` binds), custom **`WHERE` Filter (`F`)**, and column sort (`s`/`S`).
-   - **Staged Transactional Cell Editing (Table / `ROWID` Queries)**:
-     - Edit cells (`e`), stage new `INSERT` row (`o`), or stage `DELETE` row (`dd`) with dirty extmark highlights (`SuperSqlCellDirty`).
-     - Press `p` (**Preview SQL**) to inspect exact bind-parameterized `UPDATE`/`INSERT`/`DELETE` statements in a split buffer.
-     - Press `w` (**Apply to Session**) to execute inside the current transaction, then explicit `<leader>Qc` (`COMMIT`) or `<leader>QX` (`ROLLBACK`).
-   - **Rich Copy & Streaming Export**: `y` (yank cell), `Y` (yank selection **with column headers**, matching SQL Developer 26.3), `:SuperSql export [csv|json|jsonl|sql-insert|markdown|xlsx] [path]` (streams entire cursor asynchronously), and `:SuperSql import [csv|json] <table>` (batch `executemany()` or SQLcl `LOAD`).
+   - **Multi-Tab Closable Bottom Results**: Each query run appends a tab (`1:EMPLOYEES × │ 2:DEPARTMENTS ×`); switch with `1`–`9` / `]t` / `[t` or mouse click, close active tab with `x` or click `×`, close all with `q`.
+   - **Rich Visual Modes (viewport-only `nvim_set_decoration_provider`)**: 10-color **Rainbow Columns (`gr`)**, **Zebra Row Banding (`gz`)**, **Numeric Quantile Heatmaps (`gm`)**, **ASCII ↔ UI border toggle (`gA`)**, and 4 border themes (`gB`: `unicode` / `rounded` / `heavy` / `ascii`), plus an interactive **`?` Cheatsheet** overlay.
+   - Cell/column navigation (`<Tab>`/`<S-Tab>`/`H`/`L`), **Single-Record Vertical Card (`K` / `v`)**, **Two-Row Vertical Diff (`m`/`=`)**, **Live Column Aggregates (`A`)**, **Pin/Hide Columns (`gp`/`gh`)**, **Column Filters (`f` / `fv` / `fx` / `/`)**, and **Column Sort (`s`/`S` or click column header)**.
+   - **Staged Transactional Cell Editing (Roadmap / Table `ROWID` Queries)**:
+     - Edit cells (`e`), stage new `INSERT` row (`o`), or stage `DELETE` row (`dd`) with dirty extmark highlights (`SuperSqlCellDirty`), preview SQL (`p`), apply (`w`), then explicit `<leader>oc` (`COMMIT`) or `<leader>ob` (`ROLLBACK`).
+   - **Rich Copy & Export**: `y` (yank cell), `Y` (yank row/selection with headers), `gt` (Multi-Style Export: Markdown / CSV / JSON / SQL `INSERT` / ASCII).
 
 2. **First-Class `super-datatables.nvim` Integration (`integrations/super_datatables.lua`)**:
    - When `super-datatables.nvim` is installed (`ui.grid.prefer_datatables = true` or press `gD` in any result grid), `super-sql.nvim` exposes an **`OracleResultBackend`** conforming to `super-datatables.nvim`'s backend contract (`query_page`, `column_stats`, `value_frequencies`, `summarize`, `export`, `update_cell`, `save_edits`, `close`)—or hands off a result snapshot into DuckDB—instantly unlocking:
@@ -341,36 +342,26 @@ sequenceDiagram
 
 Instead of bolting on an unfamiliar GUI sidebar, `super-sql.nvim` leans into Neovim's idiomatic navigation primitives—**`neo-tree.nvim`** for hierarchical exploration and **`telescope.nvim`** (with `snacks.picker` / `vim.ui.select` fallback) for fast fuzzy database, table, and column selection:
 
-1. **First-Class `neo-tree.nvim` Source (`lua/neo-tree/sources/super_sql/`)**:
-   - Registers `super_sql` as a native `neo-tree` source (`:Neotree super_sql` / `<leader>Qo`), inheriting Neo-tree's built-in fuzzy filter (`/`), live preview window (`P`), window picker, multi-select, source selector tab, and keybinding conventions.
-   - **Full Oracle Hierarchy** (lazy-loaded per node expansion):
-     - **Connections & Folders** (with `DEV`/`STAGING`/`PROD` color badge, connected dot, active txn count) -> **Schemas (`Current User`, `Other Users`)** ->
-       - `Tables` (Regular, Partitioned, External, Temporary) -> **`Columns` (inline `TYPE`, `PK`, `FK`, `NN` virtual badges)**, `Indexes`, `Constraints`, `Triggers`
-       - `Views`, `Materialized Views`, `JSON-Relational Duality Views` (23ai)
-       - `Sequences`, `Packages` (Spec + Body, sorted, valid/invalid status icon), `Procedures`, `Functions`, `Types`
-       - `Synonyms`, `Database Links`, `Directories`, `MLE / JavaScript Modules` (23ai), `Scheduler Jobs`, `Recycle Bin`
-     - **DBA Panel** (privilege-gated): Sessions (`V$SESSION` + kill/trace), Locks & Blocking Tree, Tablespaces, Parameters (`V$PARAMETER`).
-   - **Context-Aware Neo-tree Node Actions**:
-     - **Connection Node**: `<CR>` connect/toggle, `n` new worksheet, `a` attach active buffer, `t` test, `R` toggle read-only, `d` disconnect.
-     - **Table / View Node**: `<CR>` open Data Grid, `D` open in `super-datatables.nvim`, `P` live preview (column metadata + sample rows), `i` insert `SELECT` skeleton into active worksheet, `I` insert `INSERT`/`UPDATE`/`MERGE` template, `c` open Telescope **Column Picker** for this table, `l` open DDL.
-     - **Column Node**: `i` insert `column_name`, `I` insert `alias.column_name`, `w` append `WHERE col = :bind`, `s` append `ORDER BY col`, `y` yank column name(s).
-     - **PL/SQL Node**: `<CR>` open live `supersql://` buffer, `c` compile, `b` compile for debug, `i` insert `BEGIN pkg.proc(...); END;` call stub, `=` `:diffsplit` against local git file.
-   - **Zero-Dependency Fallback**: Ships a lightweight built-in tree drawer (`ui/tree.lua`) used automatically if `neo-tree.nvim` is not installed.
+1. **Vivid Async SQL Explorer (`ui/tree.lua`) & Native `neo-tree.nvim` Source (`lua/neo-tree/sources/super_sql/`)**:
+   - Toggle via `<leader>oo` (`:SuperSql tree`) or full 3-pane IDE via `<leader>oi` (`:SuperSql ide`); registers `super_sql` as a native `neo-tree` source (`:Neotree super_sql`) when `neo-tree.nvim` is installed, and uses the high-contrast async built-in Explorer (`ui/tree.lua`) with **full mouse support** (Left-Click expand, Double-Click browse table, Right-Click context menu `m`, `?` cheatsheet) otherwise.
+   - **Multi-DB Hierarchy** (lazy-loaded per node expansion with `[ORA:DEV]` / `[PG:DEV]` / `[MYSQL:DEV]` / `[SQLITE:DEV]` dialect & env badges):
+     - **Connections & Folders** -> **Schemas** -> `Tables & Views` -> **`Columns` (`PK` / `FK` / data type badges)**, and `PL/SQL & Objects` (Packages, Procedures, Functions, Triggers, Views).
+   - **Quick Explorer Keys**: `b` / Double-Click open 5-Tab Table Browser, `g` open Data Grid (dialect-aware `FETCH FIRST 100 ROWS ONLY` or `LIMIT 100`), `i` insert `SELECT`, `m` / Right-Click context menu, `a` add connection, `?` cheatsheet, `q` close.
 
-2. **First-Class `telescope.nvim` Extension (`telescope.load_extension("super_sql")`)**:
-   - Purpose-built fuzzy pickers with **live syntax-highlighted previewers** and **multi-select (`<Tab>`)** support (automatically degrades cleanly to `snacks.picker` or `vim.ui.select` when Telescope is absent):
-     - **Database / Connection Picker (`:Telescope super_sql connections` / `<leader>Qa`)**: Fuzzy-search saved connections, `~/.DBTools` entries, and `tnsnames.ora` aliases; live preview shows host/service/wallet/role/env/status. Actions: `<CR>` attach/connect, `<C-n>` open new worksheet, `<C-d>` disconnect, `<C-r>` toggle read-only.
-     - **Table & Schema Object Picker (`:Telescope super_sql tables` / `<leader>Qt`, `:Telescope super_sql objects` / `<leader>Qf`)**: Fuzzy-find tables, views, packages, procedures, and functions across current or accessible schemas; **live previewer** renders columns (`NAME | TYPE | PK/FK | NULLABLE`), row count, comments, or PL/SQL DDL.
-       - Actions: `<CR>` insert table name at cursor (when editing SQL) or open Data Grid (when browsing), `<C-g>` open Data Grid, `<C-D>` open in `super-datatables.nvim`, `<C-c>` **drill straight into the Column Picker** for the highlighted table, `<C-s>` insert `SELECT <cols> FROM <table>`, `<C-l>` open `supersql://` DDL.
-     - **Context-Aware Column Picker (`:Telescope super_sql columns` / `<leader>Qk`)**:
-       - Automatically inspects the SQL statement under cursor to detect referenced tables & aliases (e.g., `FROM hr.employees e JOIN hr.departments d`) and scopes fuzzy search to their columns first (or lets you switch table on the fly with `<C-t>`).
-       - Live preview displays column data type, precision/scale, default value, `PK`/`FK` target table, index membership, and `ALL_COL_COMMENTS`.
-       - **Multi-Select Power (`<Tab>` to mark multiple columns)**: `<CR>` inserts a cleanly formatted comma-separated list (`e.employee_id, e.first_name, e.salary`), `<C-w>` inserts `WHERE` filter predicates with `:binds`, `<C-j>` auto-generates FK `JOIN ... ON` clauses from `ALL_CONSTRAINTS`.
-     - **SQL History & Snippets Pickers (`:Telescope super_sql history` / `<leader>Qh`, `:Telescope super_sql snippets`)**: Syntax-highlighted SQL preview with connection, `SQL_ID`, elapsed ms, and row count; `<CR>` insert, `<C-x>` re-run directly.
-     - **Active Sessions & Worksheets Picker (`:Telescope super_sql sessions`)**: Switch open worksheets and inspect dirty transactions.
+2. **Unified Async Pickers (`snacks.picker` primary + `telescope.nvim` extension `telescope.load_extension("super_sql")`)**:
+   - Purpose-built fuzzy pickers with **live syntax-highlighted previewers** and **multi-select (`<Tab>`)** support (auto-routes `snacks.picker` → `telescope` → `vim.ui.select`, with Telescope explicitly used for per-file datasource selection on `<leader>oa`):
+     - **Per-File Datasource / Connection Picker (`:SuperSql datasource` / `<leader>oa`)**: Fuzzy-search saved Oracle, PostgreSQL, MySQL, and SQLite connections (`[ORA:DEV]`, `[PG:DEV]`, `[MYSQL:DEV]`, `[SQLITE:DEV]`); actions: `<CR>` attach & remember per file, `<C-r>` attach + immediately run statement, `<C-w>` pin `-- @connection:` header directive, `<C-n>` open new worksheet.
+     - **Table & Schema Object Picker (`:SuperSql pick tables` / `<leader>ot`, `:SuperSql pick objects` / `<leader>of`)**: Fuzzy-find tables, views, packages, procedures, and functions; **live previewer** renders columns (`NAME | TYPE | PK/FK | NULLABLE`), row count, and comments. Actions: `<CR>` insert name, `<C-g>` open Data Grid (dialect-aware), `<C-c>` drill straight into Column Picker, `<C-s>` insert `SELECT`, `<C-l>` open `supersql://` DDL.
+     - **Context-Aware Column Picker (`:SuperSql pick columns` / `<leader>ok`)**: Automatically detects referenced tables & aliases in the SQL statement under cursor and scopes fuzzy search to their columns; supports `<Tab>` multi-select (`<CR>` insert comma-separated list, `<C-w>` insert `WHERE`, `<C-j>` auto-generate FK `JOIN ... ON`).
+     - **SQL History Picker (`:SuperSql history` / `<leader>oh`)** & **Snappy Action Hub (`:SuperSql hub` / `<leader>om`)**: Syntax-highlighted SQL preview with connection, `SQL_ID`, elapsed ms, and row count.
 
-3. **Object Inspector Views**:
-   - Tabbed inspection for Tables/Views: **Columns**, **Data** (opens interactive grid), **Constraints**, **Indexes**, **Grants**, **Triggers**, **Statistics**, **Dependencies**, and **DDL** (`DBMS_METADATA.GET_DDL`).
+3. **SQL Developer-Style 5-Tab Table Browser (`ui/inspector.lua`)**:
+   - Interactive floating tabbed inspector (`1`–`5`, `<Tab>`/`<S-Tab>`, or mouse-click tab headers):
+     - **`[1] Columns`**: Column names, data types, `PK`/`FK` badges, nullability, comments.
+     - **`[2] Data`**: Inline dialect-aware `SELECT *` sample (`gA` ASCII/UI toggle, `G` pop-out into full Rainbow/Filter/Sort DataTable Grid).
+     - **`[3] Constraints`**: Reverse-engineered Primary Keys, Foreign Keys, Unique, Check constraints & Indexes.
+     - **`[4] SQL (DDL)`**: Reverse-engineered `CREATE TABLE` / `SHOW CREATE TABLE` / `DBMS_METADATA.GET_DDL` (`y` yank, `e` open in worksheet).
+     - **`[5] ERD`**: Live Mermaid `erDiagram` generated from foreign keys.
 
 4. **Live `supersql://` Virtual PL/SQL Buffers (`BufReadCmd` / `BufWriteCmd`)**:
    - Opens live DB objects as real Neovim buffers:
@@ -386,7 +377,7 @@ Instead of bolting on an unfamiliar GUI sidebar, `super-sql.nvim` leans into Neo
 1. **In-Process / Daemon-Backed Schema LSP (`lua/super_sql/lsp/`)**:
    - Automatically attaches to every worksheet and `supersql://` buffer with zero JVM overhead.
    - **Three Configurable IntelliSense Trigger Modes (`lsp.intellisense_mode`)** so completion never gets in your way:
-     - **`"hybrid"` (Default)**: Stays completely quiet during normal prose/keyword typing; activates schema-aware completion automatically on explicit semantic triggers (`.` after schema/table/alias/package, `:` for binds, or `JOIN ` for FK joins) and on manual request (`<C-Space>` / `<C-x><C-o>`). Pairs naturally with Telescope `<leader>Qt` / `<leader>Qk` pickers for rapid multi-column authoring.
+     - **`"hybrid"` (Default)**: Stays completely quiet during normal prose/keyword typing; activates schema-aware completion automatically on explicit semantic triggers (`.` after schema/table/alias/package, `:` for binds, or `JOIN ` for FK joins) and on manual request (`<C-Space>` / `<C-x><C-o>`). Pairs naturally with `<leader>ot` / `<leader>ok` pickers for rapid multi-column authoring.
      - **`"on_demand"`**: Zero automatic popups—schema IntelliSense triggers **only when explicitly requested** (`<C-Space>` / `<C-x><C-o>` or via Telescope pickers), guaranteeing distraction-free typing on huge schemas.
      - **`"auto"`**: Continuous completion-as-you-type via `blink.cmp`, `nvim-cmp`, or Neovim's native LSP completion.
    - **Context-Aware Completion Intelligence**:
@@ -404,12 +395,11 @@ Instead of bolting on an unfamiliar GUI sidebar, `super-sql.nvim` leans into Neo
 
 ### Pillar VI: Performance Tuning Suite (Explain Plan, AutoTrace & SQL Monitor)
 
-1. **Explain Plan (`<leader>Qe` / `F10`)**:
-   - Executes `EXPLAIN PLAN FOR <stmt>` + `DBMS_XPLAN.DISPLAY(FORMAT => 'ALLSTATS LAST +OUTLINE +PREDICATE +ALIAS')`.
-   - Renders a **collapsible Tree View** highlighting cost/cardinality hotspots (e.g., high-cost `TABLE ACCESS FULL`), with expandable filter/access predicates on `<CR>`.
-   - **Plan Snapshot & `:diffsplit` Plan Diff (`D`)**: Pin Plan A, adjust query/index/hint, run Plan B, and compare both plans side-by-side in Neovim!
+1. **Explain Plan (`<leader>oe`)**:
+   - Executes dialect-native plan (`EXPLAIN PLAN` + `DBMS_XPLAN.DISPLAY` on Oracle, `EXPLAIN (VERBOSE, COSTS)` on PostgreSQL, `EXPLAIN FORMAT=TREE` on MySQL, `EXPLAIN QUERY PLAN` on SQLite).
+   - **Plan Snapshot & `:diffsplit` Plan Diff (`P` pin / `D` diff)**: Pin Plan A, adjust query/index/hint, run Plan B, and compare both plans side-by-side in Neovim!
 
-2. **AutoTrace (`<leader>QA`)**:
+2. **AutoTrace (`<leader>oA`)** *(Roadmap)*:
    - Runs with `/*+ GATHER_PLAN_STATISTICS */`, captures `V$MYSTAT` deltas (consistent gets, physical reads, sorts, redo, recursive calls), and displays `DBMS_XPLAN.DISPLAY_CURSOR` highlighting **E-Rows vs. A-Rows** cardinality skew.
 
 3. **Real-Time SQL Monitor (`:SuperSql monitor`)**:
@@ -435,13 +425,12 @@ Instead of bolting on an unfamiliar GUI sidebar, `super-sql.nvim` leans into Neo
    - Inline extmark cell actions (`[Run Cell] [Run All] [Conn: DEV]`), per-cell output preview or docked grid, and terminal ASCII bar/sparkline charts for numeric aggregates.
 
 2. **Persistent SQL History & Snippets**:
-   - SQLite-backed execution log (`stdpath("data") .. "/super-sql/history.db"`) capturing SQL, connection, timestamp, elapsed ms, row count, `SQL_ID`, and error status.
-   - Fuzzy history search (`<leader>Qh`) and reusable parameterized DBA/developer snippets.
+   - Persistent execution log (`stdpath("data") .. "/super-sql/history.jsonl"`) capturing SQL, connection, timestamp, elapsed ms, row count, `SQL_ID`, and error status.
+   - Fuzzy history search (`<leader>oh`).
 
 3. **AI / MCP & `super-harness.nvim` Integration**:
-   - **SQLcl MCP Bridge**: Launches Oracle's `sql -mcp` server backed by `~/.DBTools`.
-   - **Bundled `supersql-mcp`**: Read-only-by-default stdio MCP server backed by `supersql-daemon` for CLI agents (Antigravity `agy`, Claude Code, Codex) to inspect schemas, fetch DDLs, run `EXPLAIN PLAN`, and query safely.
-   - **One-Key Send to `super-harness.nvim` (`<leader>QI`)**: Packages the active SQL statement, exact `ORA-xxxxx` error (`cause`/`action`), referenced tables' DDL, and latest Explain Plan into a structured Markdown payload and sends it straight to your active `super-harness.nvim` session.
+   - **One-Key Send to `super-harness.nvim` (`<leader>op`)**: Packages the active SQL statement, exact error (`cause`/`action`), referenced tables' DDL, and latest Explain Plan into a structured Markdown payload and sends it straight to your active `super-harness.nvim` session.
+   - **SQLcl MCP / `supersql-mcp` Bridge** *(Roadmap)*: Read-only-by-default stdio MCP server for CLI agents.
 
 ---
 
@@ -482,94 +471,98 @@ All the beloved, high-leverage day-to-day utilities from Oracle SQL Developer (D
 super-sql.nvim/
 ├── .gitignore
 ├── LICENSE
-├── README.md
+├── README.md                           <-- Feature guide + 7 live screenshots
 ├── SPEC.md                             <-- You are here
-├── doc/
-│   └── super-sql.txt                   <-- Vimdoc help documentation
-├── docker/                             <-- Ready-to-run Oracle 23ai Free local test container
-│   ├── docker-compose.yml              <-- gvenzl/oracle-free:23-slim-faststart (~15s boot)
-│   ├── init/
-│   │   └── 01_seed_schema.sql          <-- HR/Orders tables, FKs, JSON/CLOB, PL/SQL pkg, invalid proc
+├── docs/
+│   └── screenshots/                    <-- Live IDE, 5-tab Browser, Snacks Picker & Grid PNGs
+├── examples/
+│   ├── demo.sql                        <-- Interactive demo worksheet
+│   └── demo.sqlnb                      <-- Oracle SQL Developer .sqlnb notebook example
+├── docker/                             <-- Local multi-DB test stack (Oracle 23ai, Postgres 17, MySQL 8.4)
+│   ├── docker-compose.yml              <-- oracle-free + postgres + mysql services
+│   ├── init/01_seed_schema.sql         <-- Oracle 23ai seed schema (tables, FKs, JSON, PL/SQL, invalid proc)
+│   ├── init-postgres/01_seed.sql       <-- PostgreSQL 17 seed schema (JSONB, FKs, PL/pgSQL RAISE NOTICE)
+│   ├── init-mysql/01_seed.sql          <-- MySQL 8.4 seed schema (InnoDB, JSON, FKs, views)
 │   └── README.md                       <-- Quick start, credentials, reset & verify guide
 ├── plugin/
-│   └── super_sql.lua                   <-- :SuperSql, :SuperSqlReload, supersql:// autocmds
+│   └── super_sql.lua                   <-- :SuperSql, :SuperSqlReload, supersql:// & *.sqlnb autocmds
 ├── bin/
-│   ├── supersql-daemon                 <-- Launcher resolving managed venv / system python3
-│   └── supersql-mcp                    <-- Standalone stdio MCP server for AI agents
+│   └── supersql-daemon                 <-- Launcher resolving managed venv / system python3
 ├── python/
-│   └── supersql_daemon/                <-- Primary Engine (Python 3 + python-oracledb)
-│       ├── pyproject.toml
+│   └── supersql_daemon/                <-- Pluggable Multi-DB Daemon (Python 3)
+│       ├── pyproject.toml              <-- oracledb, cryptography, psycopg[binary], pymysql
 │       ├── __main__.py                 <-- Framed JSON-RPC 2.0 stdio server
 │       ├── rpc.py                      <-- Async dispatcher, cancel tokens, framing
-│       ├── sessions.py                 <-- Persistent connection/session pool & txn tracker
-│       ├── auth.py                     <-- Basic, TNS, Wallet.zip, Kerberos, Entra, SSH tunnel
-│       ├── vault.py                    <-- AES-256-GCM + Argon2id/scrypt encrypted password vault
-│       ├── dbtools_store.py            <-- ~/.DBTools/connections.json interop & migration
+│       ├── sessions.py                 <-- Persistent multi-DB session pool, dialect router & txn tracker
+│       ├── dialects/                   <-- Pluggable DB dialect adapters
+│       │   ├── __init__.py             <-- Registry & driver version probing
+│       │   ├── base.py                 <-- BaseDialect, :bind -> %(bind)s translator, Mermaid ERD builder
+│       │   ├── oracle_dialect.py       <-- Oracle Thin/Thick adapter (python-oracledb)
+│       │   ├── postgres_dialect.py     <-- PostgreSQL adapter (psycopg 3 + RAISE NOTICE)
+│       │   ├── mysql_dialect.py        <-- MySQL/MariaDB adapter (pymysql + SHOW CREATE)
+│       │   └── sqlite_dialect.py       <-- SQLite adapter (stdlib sqlite3 + PRAGMA)
+│       ├── auth.py                     <-- Basic, TNS, Wallet.zip, proxy, SYSDBA/SYSOPER
+│       ├── vault.py                    <-- AES-256-GCM + scrypt encrypted password vault
+│       ├── dbtools_store.py            <-- Multi-DB connection store + ~/.DBTools/connections.json import
 │       ├── prepare.py                  <-- SQL/PLSQL splitter, SQL_ID hash, :bind & &subst parser
-│       ├── executor.py                 <-- Streaming cursors, DBMS_OUTPUT, 29 bind types, /*csv*/ hints
-│       ├── sqlcl_bridge.py             <-- Secondary Engine: persistent `sql /nolog` runner
-│       ├── catalog.py                  <-- Cached data dictionary, FK graph, deps, ERD, search-source
-│       ├── schema_diff.py              <-- Cross-connection object/schema DDL diff engine
-│       ├── dba.py                      <-- Locks/blocking tree, sessions, longops, recyclebin, invalid objs
-│       ├── tuning.py                   <-- EXPLAIN PLAN, AutoTrace, Real-Time SQL Monitor
-│       ├── errors.py                   <-- ORA-xxxxx line/col + cause/action enrichment
-│       ├── export_import.py            <-- Streaming CSV/JSON/SQL/XLSX export & batch import
-│       ├── jdwp_dap.py                 <-- nvim-dap adapter for Oracle DBMS_DEBUG_JDWP
-│       └── mcp_server.py               <-- Optional `supersql-mcp` stdio MCP server
+│       ├── executor.py                 <-- Streaming cursors, 29 Oracle bind types, /*csv*/ hints
+│       ├── sqlcl_bridge.py             <-- Secondary Engine: SQLcl script runner
+│       ├── catalog.py                  <-- Cached Oracle USER_*/ALL_* dictionary, FK graph, deps, ERD
+│       └── errors.py                   <-- ORA-xxxxx line/col + cause/action enrichment
 ├── tests/
 │   ├── run_tests.sh                    <-- Headless Neovim Lua + pytest runner
-│   ├── lua/                            <-- Unit & integration specs (mock RPC daemon)
-│   └── python/                         <-- Parser, SQL_ID, bind, TNS, Wallet & Oracle Free tests
+│   ├── lua/test_super_sql_spec.lua     <-- 11 headless Neovim specs (API, grid, gutter, notebook, live RPC)
+│   └── python/                         <-- 15 pytest specs (vault, prepare, store, dialects + live SQLite)
 └── lua/
     ├── neo-tree/
-    │   └── sources/
-    │       └── super_sql/              <-- Native neo-tree.nvim Database/Schema/Column source
-    │           ├── init.lua            <-- Source lifecycle, lazy node expansion, refresh
-    │           ├── commands.lua        <-- Connect, open grid, insert SQL/col, compile, diff
-    │           ├── components.lua      <-- Env badges, PK/FK/type virtual text, valid icons
-    │           └── defaults.lua        <-- Default neo-tree mappings & preview config
+    │   └── sources/super_sql/          <-- Native neo-tree.nvim Database/Schema/Column source
+    │       ├── init.lua
+    │       ├── commands.lua
+    │       ├── components.lua
+    │       └── defaults.lua
     ├── telescope/
-    │   └── _extensions/
-    │       └── super_sql.lua           <-- :Telescope super_sql {connections,tables,columns,objects,history,sessions}
+    │   └── _extensions/super_sql.lua   <-- :Telescope super_sql {connections,tables,columns,objects,history}
     └── super_sql/
-        ├── init.lua                    <-- setup(), reload(), public entry point
-        ├── config.lua                  <-- Options normalization & safety defaults
-        ├── health.lua                  <-- :checkhealth super_sql
+        ├── init.lua                    <-- setup(), reload(), command router & execution flows
+        ├── config.lua                  <-- Options normalization & zero-Shift <leader>o* defaults
+        ├── health.lua                  <-- :checkhealth super_sql (all 4 DB drivers + vault)
         ├── api/                        <-- 1:1 mirror of @oracle/sql-developer-api v25.2.0
-        │   ├── types.lua               <-- LuaLS annotations for all Oracle types
+        │   ├── types.lua
         │   ├── connections.lua         <-- Connections, Connection, ConnectionSession, ResultSet
         │   └── worksheets.lua          <-- Worksheets, Worksheet, registerCommand, events
         ├── rpc/
         │   ├── client.lua              <-- vim.uv stdio JSON-RPC client & crash recovery
-        │   └── bootstrap.lua           <-- Managed venv auto-installer (uv / venv)
+        │   └── bootstrap.lua           <-- Managed venv auto-installer (oracledb, psycopg, pymysql, cryptography)
         ├── core/
         │   ├── state.lua               <-- Active connections, worksheet bindings, txn state
+        │   ├── cache.lua               <-- Lua L1 stale-while-revalidate cache + coalescing
+        │   ├── statement.lua           <-- Pure-Lua statement splitter + dialect-aware SQL helpers
+        │   ├── file_bindings.lua       <-- Per-file remembered datasource + `-- @connection:` directive
         │   ├── safety.lua              <-- PROD guardrails, read-only lock, confirm dialogs
         │   ├── virtual_fs.lua          <-- supersql:// BufReadCmd / BufWriteCmd + USER_ERRORS
-        │   ├── history.lua             <-- SQLite query history & snippet manager
-        │   └── notebook.lua            <-- .sqlnb & Markdown executable SQL cell engine
+        │   ├── history.lua             <-- Persistent JSONL query history & auto-saved scratchpads
+        │   └── notebook.lua            <-- Oracle .sqlnb JSON round-trip & executable cell engine
         ├── lsp/
-        │   ├── server.lua              <-- In-process Neovim LSP handler for Oracle SQL
-        │   ├── completion.lua          <-- blink.cmp / nvim-cmp adapter
-        │   └── diagnostics.lua         <-- Inline ORA-xxxxx & PL/SQL compiler diagnostics
-        ├── dap/
-        │   └── plsql.lua               <-- nvim-dap registration & Compile-for-Debug
+        │   ├── intellisense.lua        <-- Hybrid / on-demand / auto alias & FK-join completion
+        │   ├── blink_source.lua        <-- Native async blink.cmp completion provider
+        │   └── diagnostics.lua         <-- Inline ORA/PG/MySQL & PL/SQL compiler diagnostics
         ├── integrations/
-        │   ├── super_datatables.lua    <-- OracleResultBackend bridge for super-datatables.nvim
-        │   ├── super_json.lua          <-- JSON/CLOB cell inspector handoff to super-json.nvim
-        │   ├── super_harness.lua       <-- Send query/error/DDL/plan to super-harness.nvim
-        │   └── mcp.lua                 <-- SQLcl MCP & supersql-mcp helpers
+        │   ├── super_datatables.lua    <-- Bridge to super-datatables.nvim
+        │   └── super_harness.lua       <-- Send query/error/DDL/plan to super-harness.nvim (<leader>op)
         └── ui/
-            ├── tree.lua                <-- Lightweight fallback tree drawer (when neo-tree absent)
-            ├── grid.lua                <-- Standalone Virtual Data Grid + staged cell edits
-            ├── output.lua              <-- Script output, DBMS_OUTPUT & multi-result tabs
-            ├── inspector.lua           <-- Table tabs, LOB/JSON/XML float, vertical row card
+            ├── highlights.lua          <-- Vivid explorer, gutter, rainbow grid & inline highlight groups
+            ├── ide.lua                 <-- 3-pane Snappy SQL IDE workspace (:SuperSql ide / <leader>oi)
+            ├── demo.lua                <-- Zero-setup interactive UI demo (:SuperSql demo)
+            ├── tree.lua                <-- Vivid async SQL Explorer with mouse & ? cheatsheet
+            ├── gutter.lua              <-- Clickable ▶ Play Button gutter & live run status signs
+            ├── inline_result.lua       <-- Collapsible virt_lines inline query outcomes (<leader>oz/<leader>ov)
+            ├── grid.lua                <-- Multi-Tab Rainbow/Zebra/Heatmap/ASCII-UI DataTable Viewer
+            ├── inspector.lua           <-- 5-Tab Table Browser (Columns/Data/Constraints/DDL/ERD)
             ├── binds.lua               <-- Interactive Bind & Substitution prompt modal
-            ├── plan.lua                <-- Collapsible Explain Plan / AutoTrace / Plan Diff
-            ├── monitor.lua             <-- Real-Time SQL Monitor live dashboard
-            ├── conn_form.lua           <-- Connection wizard / TNS / Wallet creator
-            ├── picker.lua              <-- Unified picker router (telescope -> snacks.picker -> vim.ui.select)
-            └── statusline.lua          <-- Lualine / winbar component
+            ├── plan.lua                <-- Explain Plan & :diffsplit Plan Diff
+            ├── conn_form.lua           <-- Multi-DB Connection Wizard (Oracle/PG/MySQL/SQLite) + Vault
+            ├── picker.lua              <-- Unified async picker (snacks.picker -> telescope -> vim.ui.select)
+            └── statusline.lua          <-- Lualine / winbar component ([ORA:DEV], [PG:DEV], [MYSQL:DEV], [SQLITE:DEV])
 ```
 
 ---
@@ -626,6 +619,8 @@ require("super_sql").setup({
     dbms_output = true,
     flash_statement_ms = 220,
     date_format = "YYYY-MM-DD HH24:MI:SS",
+    inline_results = true,          -- render collapsible virtual result right below each executed query
+    inline_max_rows = 10,           -- max rows shown inline before truncating (full set in bottom grid)
   },
 
   -- Oracle Pack Licensing Controls (honors SQL Developer 26.2+)
@@ -638,15 +633,21 @@ require("super_sql").setup({
   integrations = {
     prefer_datatables = true,       -- render/slice results with super-datatables.nvim when available
     prefer_super_json = true,       -- inspect JSON/CLOB cells via super-json.nvim when available
-    super_harness = true,           -- enable <leader>QI context push to super-harness.nvim
+    super_harness = true,           -- enable <leader>op context push to super-harness.nvim
   },
 
   -- UI layout & navigation providers
   ui = {
-    explorer = "auto",              -- "auto" (neo-tree if installed, else built-in) | "neo-tree" | "builtin"
-    picker = "auto",                -- "auto" (telescope -> snacks -> vim.ui.select) | "telescope" | "snacks" | "select"
+    explorer = "auto",              -- "auto" (neo-tree if installed, else async built-in) | "neo-tree" | "builtin"
+    picker = "auto",                -- "auto" (snacks.picker -> telescope -> vim.ui.select) | "snacks" | "telescope" | "select"
     tree = { position = "left", width = 36 },
     results = { position = "bottom", height = 0.35 },
+    grid = {
+      border_style = "unicode",     -- "unicode" | "rounded" | "heavy" | "ascii"
+      rainbow_columns = true,       -- 10-color Rainbow Columns (toggle with `gr`)
+      zebra_rows = true,            -- Zebra Row Banding (toggle with `gz`)
+      heatmap = false,              -- Numeric Quantile Heatmap (toggle with `gm`)
+    },
     border = "rounded",
   },
 
@@ -655,32 +656,36 @@ require("super_sql").setup({
     enabled = true,
     intellisense_mode = "hybrid",   -- "hybrid" (trigger chars + on-demand) | "on_demand" (manual only) | "auto"
     completion_source = "auto",     -- "auto" | "blink" | "cmp" | "omnifunc"
-    fk_join_suggestions = true,     -- suggest JOIN ... ON clauses from ALL_CONSTRAINTS
+    fk_join_suggestions = true,     -- suggest JOIN ... ON clauses from foreign keys
     catalog_cache_ttl_sec = 300,
     formatter = "sqlcl",            -- "sqlcl" | "sqlfluff" | "none"
   },
 
-  -- Default keymaps (uses <leader>Q* to stay conflict-free with <leader>a* harness,
-  -- <leader>D* datatables, <leader>j* json, and <leader>s* search; set prefix or keys to customize)
+  -- Default keymaps (zero-Shift lowercase <leader>o* prefix; conflict-free with LazyVim,
+  -- <leader>a* harness, <leader>d* debug, <leader>s* search; set prefix or keys to customize)
   keymaps = {
     enabled = true,
-    prefix = "<leader>Q",
-    toggle_tree = "<leader>Qo",     -- Toggle Neo-tree super_sql source (or fallback drawer)
-    worksheet_new = "<leader>Qn",   -- Open new SQL Worksheet
-    pick_connection = "<leader>Qa", -- Telescope: Pick / attach database connection
-    pick_table = "<leader>Qt",      -- Telescope: Pick table/view (live cols/DDL preview, <C-c> -> columns)
-    pick_columns = "<leader>Qk",    -- Telescope: Multi-select columns for active query/table
-    find_object = "<leader>Qf",     -- Telescope: Fuzzy search all schema objects
-    run_statement = "<leader>Qr",   -- Run statement under cursor / selection
-    run_script = "<leader>QR",      -- Run entire buffer / selection as script
-    cancel = "<leader>Qx",          -- Cancel running query (OOB break)
-    explain_plan = "<leader>Qe",    -- Explain Plan tree view
-    autotrace = "<leader>QA",       -- AutoTrace (actual vs estimated rows)
-    commit = "<leader>Qc",          -- COMMIT active session
-    rollback = "<leader>QX",        -- ROLLBACK active session
-    history = "<leader>Qh",         -- Telescope: Fuzzy search SQL history
-    open_datatables = "<leader>Qd", -- Open active ResultSet in super-datatables.nvim
-    send_to_agent = "<leader>QI",   -- Send query/error/DDL/plan to super-harness.nvim
+    prefix = "<leader>o",
+    open_ide = "<leader>oi",          -- Toggle 3-pane Snappy SQL IDE workspace
+    open_hub = "<leader>om",          -- Open Snappy SQL IDE Action Hub (Snacks)
+    toggle_tree = "<leader>oo",       -- Toggle SQL Explorer sidebar (or Neo-tree source)
+    worksheet_new = "<leader>on",     -- Open new SQL Worksheet
+    pick_connection = "<leader>oa",   -- Telescope: Pick / attach datasource for current file
+    pick_table = "<leader>ot",        -- Pick table/view (live cols preview, <C-c> -> columns)
+    pick_columns = "<leader>ok",      -- Multi-select columns for active query/table
+    find_object = "<leader>of",       -- Fuzzy search all schema objects
+    run_statement = "<leader>or",     -- Run statement / notebook cell under cursor (also <C-CR> / click ▶)
+    run_script = "<leader>os",        -- Run entire buffer / selection as script
+    cancel = "<leader>ox",            -- Cancel running query (OOB break)
+    explain_plan = "<leader>oe",      -- Explain Plan (+ P pin / D diffsplit)
+    autotrace = "<leader>oA",         -- AutoTrace (roadmap)
+    commit = "<leader>oc",            -- COMMIT active session
+    rollback = "<leader>ob",          -- ROLLBACK active session
+    history = "<leader>oh",           -- Fuzzy search SQL history
+    open_datatables = "<leader>od",   -- Open active ResultSet in super-datatables.nvim
+    send_to_agent = "<leader>op",     -- Send query/error/DDL/plan to super-harness.nvim
+    toggle_inline_fold = "<leader>oz",-- Collapse/expand inline virtual result under cursor
+    toggle_inline_mode = "<leader>ov",-- Toggle inline virtual results ON/OFF
     trigger_intellisense = "<C-Space>", -- Explicitly invoke schema IntelliSense in Insert mode
   },
 })
@@ -690,64 +695,62 @@ require("super_sql").setup({
 
 | Command | Action |
 | :--- | :--- |
-| `:SuperSql connect [name]` / `disconnect` / `reconnect` | Manage connection lifecycle |
-| `:SuperSql connection [add\|edit\|clone\|delete\|test\|import-dbtools]` | Manage saved connections, TNS, Wallets, and `~/.DBTools` import |
+| `:SuperSql ide` / `hub` / `demo` | Toggle 3-pane SQL IDE (`<leader>oi`), open Action Hub (`<leader>om`), or launch zero-DB interactive demo |
+| `:SuperSql connect [name]` / `attach [conn]` | Connect or attach a saved Oracle/PostgreSQL/MySQL/SQLite datasource to the current buffer |
+| `:SuperSql datasource` (`<leader>oa`) | Open Telescope per-file datasource picker (`<CR>` attach, `<C-r>` attach+run, `<C-w>` pin `-- @connection:`) |
+| `:SuperSql connection [add\|import-dbtools]` | Launch multi-DB connection wizard (with encrypted vault) or import `~/.DBTools/connections.json` |
 | `:SuperSql vault [status\|unlock\|lock\|rotate-key]` | Manage encrypted password vault (`AES-256-GCM`) |
-| `:SuperSql worksheet [conn]` / `attach [conn]` / `detach` | Create or bind worksheets to sessions |
-| `:SuperSql run` / `run-script` / `run-sqlcl` / `cancel` | Execute statements, scripts, SQLcl commands, or cancel |
-| `:SuperSql commit` / `rollback` / `txn` | Manage explicit session transaction state |
-| `:SuperSql tree` / `pick [connections\|tables\|columns\|objects\|history\|sessions]` | Toggle Neo-tree `super_sql` source or launch Telescope fuzzy pickers |
-| `:SuperSql ddl <obj>` / `diff-db` / `schema-diff <c1> <c2>` | Inspect DDL, diff local file vs. DB, or diff two schemas/connections |
-| `:SuperSql search-source <pat>` / `search-data <val>` | Grep all PL/SQL & view source (to Telescope/Quickfix) or search table data |
-| `:SuperSql invalid-objects` / `deps <obj>` / `erd <table>` | Manage/recompile invalid objects, dependency lineage, and ASCII/Mermaid ERDs |
-| `:SuperSql locks` / `sessions` / `longops` / `recyclebin` | DBA blocking locks tree, active sessions, long ops progress, Flashback restore |
-| `:SuperSql datatables` / `diff-rows` | Open ResultSet in `super-datatables.nvim` or vertically diff 2 rows |
-| `:SuperSql explain` / `explain-diff` / `autotrace` / `monitor` | Performance analysis & side-by-side plan diffing |
-| `:SuperSql compile` / `compile-debug` / `debug` / `debug-doctor` | PL/SQL compilation & `nvim-dap` JDWP debugging |
-| `:SuperSql export <fmt> [path]` / `import <fmt> <table>` | Streaming data export & batch data import |
-| `:SuperSql history` / `snippets` / `notebook` | Query history, snippet library, `.sqlnb` / Markdown notebooks |
-| `:SuperSql format` / `cache-refresh` | Format SQL/PLSQL or refresh schema catalog cache |
-| `:SuperSql mcp [start\|status]` / `send-agent` | MCP server control & `super-harness.nvim` context bridge |
-| `:SuperSqlReload` / `:SuperSql reload` / `daemon-restart` / `log` | Hot-reload plugin, restart daemon, or inspect RPC debug log |
+| `:SuperSql worksheet [conn]` | Create a new SQL worksheet attached to a datasource |
+| `:SuperSql run` / `run-script` / `run-sqlcl` / `cancel` | Execute statement/cell, full script, SQLcl command, or cancel in-flight query |
+| `:SuperSql inline [toggle\|collapse\|collapse-all\|expand-all\|clear]` | Control collapsible inline virtual-lines query outcomes |
+| `:SuperSql notebook [run-all\|add-sql\|add-md\|demo\|new]` | Execute and author Oracle SQL Developer `.sqlnb` notebooks |
+| `:SuperSql commit` / `rollback` | Explicit session `COMMIT` (`<leader>oc`) / `ROLLBACK` (`<leader>ob`) |
+| `:SuperSql tree` / `pick [connections\|tables\|columns\|objects\|history]` | Toggle SQL Explorer (`<leader>oo`) or launch async fuzzy pickers |
+| `:SuperSql inspect <table>` / `erd [table]` | Open 5-Tab Table Browser or Mermaid ERD viewer |
+| `:SuperSql search-source <pat>` / `invalid-objects` | Grep PL/SQL & function source or list invalid objects |
+| `:SuperSql datatables` / `send-agent` | Open ResultSet in `super-datatables.nvim` (`<leader>od`) or send context to `super-harness.nvim` (`<leader>op`) |
+| `:SuperSql explain` / `explain-diff` | Run dialect-native Explain Plan (`<leader>oe`) or `:diffsplit` against pinned plan |
+| `:SuperSql history` / `bootstrap` / `daemon-restart` | Search SQL history (`<leader>oh`), bootstrap Python venv, or restart daemon |
+| `:SuperSqlReload` / `:SuperSql reload` | Hot-reload plugin Lua modules and restart daemon cleanly |
 
 ---
 
 ## 8. Implementation Milestones & Roadmap
 
-### Phase 1: Core Engine, Connections & `@oracle/sql-developer-api` Foundation (MVP)
-- [ ] Bootstrap `supersql-daemon` (Python 3 + `python-oracledb` Thin Mode) with framed JSON-RPC 2.0 over `vim.uv` stdio and managed venv auto-setup (`:checkhealth super_sql`).
-- [ ] Implement connection store, **AES-256-GCM encrypted password vault (`vault.py`)** + OS keyring auto-unlock/passphrase lock, `tnsnames.ora` parser, Cloud `Wallet.zip` loader, and `~/.DBTools/connections.json` importer.
-- [ ] Ship local **Oracle 23ai Free Docker test harness (`docker/docker-compose.yml` + seeded schema)** for instant local dev & CI verification.
-- [ ] Implement `prepareSql()` lexer/splitter (statement bounds, `SuperSqlStatementType`, 13-char `SQL_ID`, 29 `BindDataType`s, `&`/`&&`/`ACCEPT` substitutions).
-- [ ] Implement Lua public API (`api/connections.lua`, `api/worksheets.lua`) mirroring `@oracle/sql-developer-api` v25.2.0 + `User` autocmds.
-- [ ] Implement Worksheet attachment, Run Statement, Run Script, OOB query cancel, `DBMS_OUTPUT`, explicit `COMMIT`/`ROLLBACK`, PROD Safety Shield, and interactive Bind/Substitution modal.
+### Phase 1: Core Engine, Multi-DB Dialects & `@oracle/sql-developer-api` Foundation
+- [x] Bootstrap `supersql-daemon` (Python 3 + `python-oracledb` Thin Mode + `psycopg` 3 + `pymysql` + stdlib `sqlite3`) with framed JSON-RPC 2.0 over `vim.uv` stdio and managed venv auto-setup (`:checkhealth super_sql`).
+- [x] Implement multi-DB connection store, **AES-256-GCM encrypted password vault (`vault.py`)** + OS keyring auto-unlock/passphrase lock, `tnsnames.ora` parser, Cloud `Wallet.zip` loader, and `~/.DBTools/connections.json` importer.
+- [x] Ship local **Multi-Database Docker test stack (`docker/docker-compose.yml`: Oracle 23ai Free, PostgreSQL 17, MySQL 8.4 + seeded schemas)** for instant local dev & verification.
+- [x] Implement `prepareSql()` lexer/splitter + pure-Lua statement scanner (`statement.lua`) with clickable `▶` Play Button gutter, 13-char `SQL_ID`, 29 Oracle `BindDataType`s + `:bind` → `%(bind)s` translation, and `&`/`&&`/`ACCEPT` substitutions.
+- [x] Implement Lua public API (`api/connections.lua`, `api/worksheets.lua`) mirroring `@oracle/sql-developer-api` v25.2.0 + `User` autocmds.
+- [x] Implement Worksheet attachment, per-file Telescope datasource binding (`file_bindings.lua`), collapsible inline query outcomes (`inline_result.lua`), Run Statement/Script, OOB cancel, `DBMS_OUTPUT` / `RAISE NOTICE`, explicit `COMMIT`/`ROLLBACK`, PROD Safety Shield, and Bind/Substitution modal.
 
-### Phase 2: Virtual Data Grid, `super-datatables.nvim` Bridge, Neo-tree Source & Telescope Pickers
-- [ ] Build native **`neo-tree.nvim` source (`lua/neo-tree/sources/super_sql/`)** with lazy connection/schema/table/column/PLSQL expansion, live preview (`P`), and SQL/column insertion actions (+ lightweight fallback `ui/tree.lua`).
-- [ ] Build **`telescope.nvim` extension (`lua/telescope/_extensions/super_sql.lua`)** for fuzzy **database/connection**, **table/object** (with live column/DDL preview), **context-aware multi-select column** (`<Tab>` + FK join generator), and **session** selection (+ `snacks.picker` / `vim.ui.select` fallback).
-- [ ] Build standalone `ui/grid.lua`: server-side paginated grid, sticky headers, vertical record card, LOB/JSON/XML float inspector (+ `super-json.nvim` handoff), custom `WHERE` filter & sort, and header-aware yank/export (`CSV`, `JSON`, `SQL INSERT`, `Markdown`).
-- [ ] Implement `integrations/super_datatables.lua` (`OracleResultBackend`) to unlock `super-datatables.nvim` Rainbow Columns, Heatmaps, AutoFilter, `SUMMARIZE`, and Multi-Style Table Export directly on Oracle query results.
+### Phase 2: Multi-Tab DataTable Viewer, 5-Tab Table Browser, Explorer & Async Pickers
+- [x] Build vivid high-contrast async **SQL Explorer (`ui/tree.lua`)** with full mouse support (Left/Double/Right-click menus, `?` cheatsheet) + native **`neo-tree.nvim` source (`lua/neo-tree/sources/super_sql/`)**.
+- [x] Build unified async **`snacks.picker`** + **`telescope.nvim` extension** for per-file **datasource/connection**, **table/object** (live column preview), **context-aware multi-select column**, and **history** selection.
+- [x] Build **5-Tab Table Browser (`ui/inspector.lua`)** (`[1] Columns | [2] Data | [3] Constraints | [4] SQL (DDL) | [5] ERD`) with keyboard + mouse tab switching.
+- [x] Build **Multi-Tab Virtual DataTable Viewer (`ui/grid.lua`)**: closable bottom result tabs, 10-color Rainbow Columns, Zebra Banding, Quantile Heatmaps, ASCII/UI borders, interactive `?` cheatsheet, column filters & sorting, pin/hide, vertical record card, two-row diff, live aggregates, and multi-style export.
+- [x] Implement `integrations/super_datatables.lua` and `sqlcl_bridge.py` secondary Oracle engine.
 - [ ] Implement staged transactional cell editing (`UPDATE`/`INSERT`/`DELETE` via `ROWID`/PK with SQL diff preview before apply/commit).
-- [ ] Add Secondary Engine `sqlcl_bridge.py` for full SQL*Plus/SQLcl directives (`@`, `@@`, `SET`, `SPOOL`, `LOAD`, `LIQUIBASE`, `FORMAT`).
 
-### Phase 3: Live `supersql://` PL/SQL IDE, On-Demand Schema IntelliSense & Diagnostics
-- [ ] Implement `supersql://` virtual filesystem (`BufReadCmd`/`BufWriteCmd`) with `:w` -> `CREATE OR REPLACE` + `USER_ERRORS` mapped to `vim.diagnostic`, plus `:SuperSql diff-db`.
-- [ ] Build cached data dictionary & FK constraint indexer (`catalog.py`) and in-process Schema LSP (`lsp/server.lua`) supporting **`hybrid` / `on_demand` / `auto`** IntelliSense (`blink.cmp`/`nvim-cmp`/`<C-Space>`), alias-resolved column & FK-join completion, `K` hover, `gd` to DDL, and inline `ORA-xxxxx` diagnostics with `cause`/`action`.
-- [ ] Add SQLite query history (`<leader>Qh` via Telescope), auto-saved worksheet scratchpads, magic format hints (`/*csv*/`, `/*json*/`, `/*insert*/`), snippet library, and batch data importer.
-- [ ] Add power-user DB utilities: `:SuperSql search-source` (PL/SQL/view grep), `:SuperSql invalid-objects`, `:SuperSql deps`, `:SuperSql erd`, `:SuperSql schema-diff`, `:SuperSql diff-rows`, and DBA quick views (`locks`, `longops`, `recyclebin`).
+### Phase 3: Live `supersql://` PL/SQL IDE, On-Demand Schema IntelliSense & Utilities
+- [x] Implement `supersql://` virtual filesystem (`BufReadCmd`/`BufWriteCmd`) with `:w` -> `CREATE OR REPLACE` + `USER_ERRORS` mapped to `vim.diagnostic`.
+- [x] Build two-tier L1 + daemon catalog cache (`core/cache.lua`, `catalog.py`, `dialects/*.py`) and native async `blink.cmp` + hybrid/on-demand IntelliSense (`intellisense.lua`, `blink_source.lua`) with alias column & FK-join completion and inline error diagnostics.
+- [x] Add persistent SQL history (`<leader>oh`), auto-saved worksheet scratchpads, magic format hints (`/*csv*/`, `/*json*/`, `/*insert*/`, `/*markdown*/`), `:SuperSql search-source`, `:SuperSql invalid-objects`, `:SuperSql erd`, and two-row diff.
+- [ ] Add cross-connection `:SuperSql schema-diff`, `:SuperSql diff-db`, batch data importer, and DBA operational quick views (`locks`, `longops`, `recyclebin`).
 
-### Phase 4: Performance Tuning, PL/SQL Debugging & AI / Notebooks
-- [ ] Implement collapsible Explain Plan tree, **Side-by-Side Plan Diff (`:diffsplit`)**, AutoTrace (E-Rows vs A-Rows + `V$MYSTAT`), and Real-Time SQL Monitor (license-gated).
+### Phase 4: Performance Tuning, Notebooks, PL/SQL Debugging & AI / MCP
+- [x] Implement Explain Plan & **Side-by-Side Plan Diff (`:diffsplit`)** (`<leader>oe`), Oracle **`.sqlnb` Notebook** round-trip (`notebook.lua`), and native **`super-harness.nvim` context bridge (`<leader>op`)**.
+- [ ] Implement AutoTrace (E-Rows vs A-Rows + `V$MYSTAT`) and Real-Time SQL Monitor (license-gated).
 - [ ] Build `jdwp_dap.py` + `dap/plsql.lua` for `nvim-dap` PL/SQL debugging (`Compile for Debug`, breakpoints, stepping, watches, `:SuperSql debug-doctor`).
-- [ ] Implement executable SQL Notebooks (`.sqlnb` + Markdown cells with ASCII charting).
-- [ ] Ship `supersql-mcp`, SQLcl MCP helper, and native `super-harness.nvim` context bridge (`<leader>QI`).
+- [ ] Ship standalone `supersql-mcp` & SQLcl MCP helper.
 
 ---
 
 ## 9. Quality Standards, Performance Budget, Security & Testing Strategy
 
 1. **Zero-Compromise Performance Invariants (Snappy Snacks UI)**:
-   - **0ms Startup Tax**: Lazy-loaded on `ft`/`cmd`/`<leader>Q*`; `supersql-daemon` spawns lazily on first SQL command.
+   - **0ms Startup Tax**: Lazy-loaded on `ft`/`cmd`/`*.sqlnb`/`<leader>o*`; `supersql-daemon` spawns lazily on first SQL command.
    - **Zero UI-Thread Blocking**: All Snacks.picker / Telescope / Schema Explorer / `blink.cmp` / execution flows run 100% asynchronously via `rpc.request` (no `vim.wait` stalls on the UI loop).
    - **Two-Tier Cache + Pre-Warm (`core/cache.lua` + `catalog.py`)**: Lua L1 stale-while-revalidate cache with in-flight request coalescing + background daemon pre-warm on `session/connect` (`tables` + `foreign_keys`) so pickers & IntelliSense open in **< 1ms**.
    - **Fast Oracle Dictionary Paths**: Uses `USER_TABLES`/`USER_TAB_COLUMNS`/`USER_OBJECTS` whenever browsing the active user's schema (10–50× faster than `ALL_*` privilege-checked views on large enterprise Oracle DBs).
@@ -755,12 +758,11 @@ require("super_sql").setup({
 2. **Security by Design**:
    - Never persist plaintext passwords to disk or write credentials / `EchoMode.HIDDEN` substitutions to logs.
    - Isolated `0700` runtime directory for extracted Cloud Wallet files, wiped cleanly on daemon exit.
-   - All cell edits and dictionary queries use strict bind variables (zero SQL injection).
-   - `supersql-mcp` defaults to **read-only mode** with explicit opt-in before exposing write tools to AI agents.
-2. **Reliability & Hot-Reload**:
+   - All dictionary queries use strict bind variables (zero SQL injection).
+3. **Reliability & Hot-Reload**:
    - Automatic daemon crash recovery without blocking Neovim's UI loop.
    - Clean `:SuperSqlReload` unloading Lua modules and shutting down child workers cleanly.
-3. **Automated Test Suite**:
-   - **Python unit tests (`pytest`)**: SQL/PLSQL statement splitting (`q'[...]'`, nested `BEGIN/END`, triggers, comments), Oracle `SQL_ID` verification, bind/substitution extraction, `tnsnames.ora` parser, and `~/.DBTools` schema parsing.
-   - **Neovim headless specs (`tests/run_tests.sh`)**: Mock JSON-RPC daemon verifying `@oracle/sql-developer-api` parity, grid pagination & staged edits, `super-datatables.nvim` adapter contract, PROD guardrails, `supersql://` virtual buffer diagnostics, and autocmd payloads.
-   - **Live Integration Tests (`docker/`)**: Ready-to-run `docker/docker-compose.yml` powered by `gvenzl/oracle-free:23-slim-faststart` (~15s boot) pre-seeded with `docker/init/01_seed_schema.sql` (HR/Orders relational tables, FKs, native 23ai `JSON` + `CLOB`, views, triggers, `ORDER_PKG` with `SYS_REFCURSOR` + `DBMS_OUTPUT`, and an intentionally invalid procedure for `USER_ERRORS` diagnostics testing).
+4. **Automated Test Suite (`tests/run_tests.sh`)**:
+   - **Python unit & integration tests (`pytest`, 15 specs)**: Encrypted vault round-trip & tamper detection, SQL/PLSQL statement splitting (`q'[...]'`, nested `BEGIN/END`, comments), Oracle `SQL_ID` verification, bind/substitution extraction, `tnsnames.ora` & `~/.DBTools` parsing, `:bind` → `%(bind)s` translation, PG/MySQL error hints, and **live end-to-end SQLite execution** (binds, cursor pagination, catalog/PK/FK/DDL/ERD, explain, rollback, read-only enforcement).
+   - **Neovim headless specs (11 specs)**: `@oracle/sql-developer-api` parity, multi-tab grid & filters/sorting/aggregates, L1 cache & `blink.cmp` provider, pure-Lua statement splitter & `▶` play gutter, per-file bindings, inline collapsible results, `.sqlnb` notebook round-trip, multi-DB SQL helpers, and live stdio JSON-RPC daemon ping across all 4 drivers (`oracle`, `postgres`, `mysql`, `sqlite`).
+   - **Local Multi-DB Docker Stack (`docker/`)**: Ready-to-run `docker/docker-compose.yml` for **Oracle 23ai Free**, **PostgreSQL 17**, and **MySQL 8.4** with matching seeded relational schemas.

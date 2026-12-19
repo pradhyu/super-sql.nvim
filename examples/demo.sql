@@ -72,7 +72,7 @@ BEGIN
 END;
 /
 
--- 5. Explain Plan Test (press <leader>Qe, then P to pin, edit query, <leader>Qe, D to diff!)
+-- 5. Explain Plan Test (press <leader>oe, then P to pin, edit query, <leader>oe, D to diff!)
 SELECT
     d.department_name,
     COUNT(e.employee_id) AS headcount,
