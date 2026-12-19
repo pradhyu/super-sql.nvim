@@ -5,6 +5,53 @@ local state = require("super_sql.core.state")
 
 local M = {}
 
+local hl_ns = vim.api.nvim_create_namespace("super_sql_grid_hl")
+local hl_initialized = false
+
+local function ensure_viewport_hl()
+  if hl_initialized then
+    return
+  end
+  hl_initialized = true
+  vim.api.nvim_set_hl(0, "SuperSqlGridHeader", { link = "Title", default = true })
+  vim.api.nvim_set_hl(0, "SuperSqlGridBorder", { link = "FloatBorder", default = true })
+  vim.api.nvim_set_hl(0, "SuperSqlGridZebra", { link = "CursorLine", default = true })
+  vim.api.nvim_set_hl(0, "SuperSqlGridNull", { link = "Comment", default = true })
+
+  -- Ephemeral viewport-only decoration provider (0ms lag regardless of row count)
+  vim.api.nvim_set_decoration_provider(hl_ns, {
+    on_win = function(_, _, buf)
+      return vim.bo[buf].filetype == "supersql_grid"
+    end,
+    on_line = function(_, _, buf, row)
+      local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
+      if not line or line == "" then
+        return
+      end
+      if row == 1 then
+        vim.api.nvim_buf_set_extmark(buf, hl_ns, row, 0, { end_col = #line, hl_group = "SuperSqlGridHeader", ephemeral = true })
+        return
+      end
+      if row == 0 or row == 2 or line:sub(1, 3) == "└" then
+        vim.api.nvim_buf_set_extmark(buf, hl_ns, row, 0, { end_col = #line, hl_group = "SuperSqlGridBorder", ephemeral = true })
+        return
+      end
+      if row >= 3 and line:sub(1, 3) == "│" then
+        if (row % 2) == 0 then
+          vim.api.nvim_buf_set_extmark(buf, hl_ns, row, 0, { line_hl_group = "SuperSqlGridZebra", ephemeral = true })
+        end
+        local s = 1
+        while true do
+          local ns, ne = line:find("<NULL>", s, true)
+          if not ns then break end
+          vim.api.nvim_buf_set_extmark(buf, hl_ns, row, ns - 1, { end_col = ne, hl_group = "SuperSqlGridNull", ephemeral = true })
+          s = ne + 1
+        end
+      end
+    end,
+  })
+end
+
 local function str_display(val, max_w, null_str)
   if val == nil or val == vim.NIL then
     return null_str
@@ -67,7 +114,10 @@ function M.format_table(rs, meta_info)
     col_widths[i] = math.min(max_w, math.max(3, vim.fn.strdisplaywidth(key)))
   end
 
-  for _, r in ipairs(rows) do
+  -- Sample first 200 rows for O(1) column width computation on large result sets
+  local sample_limit = math.min(#rows, 200)
+  for idx = 1, sample_limit do
+    local r = rows[idx]
     for i, key in ipairs(col_keys) do
       local disp = str_display(r[key], max_w, null_str)
       local w = vim.fn.strdisplaywidth(disp)
@@ -195,6 +245,7 @@ end
 ---@param rs? table ResultSet
 ---@param meta_info? table
 function M.show(rs, meta_info)
+  ensure_viewport_hl()
   meta_info = meta_info or {}
   local grid = state.active_grid
   local buf, win

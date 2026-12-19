@@ -35,11 +35,25 @@ class CatalogCache:
             self._store.pop(k, None)
 
 
+def current_user(conn: Any) -> str:
+    with conn.cursor() as cur:
+        cur.execute("SELECT USER FROM DUAL")
+        row = cur.fetchone()
+        return str(row[0]).upper() if row and row[0] else ""
+
+
 def current_schema(conn: Any) -> str:
     with conn.cursor() as cur:
         cur.execute("SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL")
         row = cur.fetchone()
-        return str(row[0]) if row and row[0] else ""
+        return str(row[0]).upper() if row and row[0] else ""
+
+
+def _is_self_owner(conn: Any, owner: str) -> bool:
+    u = getattr(conn, "username", None)
+    if u:
+        return str(u).upper() == owner.upper()
+    return current_user(conn) == owner.upper()
 
 
 def list_schemas(conn: Any) -> List[str]:
@@ -57,13 +71,31 @@ def list_schemas(conn: Any) -> List[str]:
 
 def list_objects(conn: Any, schema: Optional[str] = None, object_type: Optional[str] = None) -> List[Dict[str, Any]]:
     owner = (schema or current_schema(conn)).upper()
-    params: Dict[str, Any] = {"owner": owner}
+    use_user_view = _is_self_owner(conn, owner)
+    params: Dict[str, Any] = {}
     type_filter = ""
     if object_type:
         type_filter = "AND object_type = :otype"
         params["otype"] = object_type.upper()
 
     with conn.cursor() as cur:
+        if use_user_view:
+            # USER_OBJECTS avoids Oracle ALL_OBJECTS row-level privilege checks (10-50x faster on large DBs)
+            cur.execute(
+                f"""
+                SELECT object_name, object_type, status
+                  FROM user_objects
+                 WHERE object_name NOT LIKE 'BIN$%'
+                   {type_filter}
+                 ORDER BY object_type, object_name
+                """,
+                params,
+            )
+            return [
+                {"schema": owner, "name": r[0], "type": r[1], "status": r[2]}
+                for r in cur.fetchall()
+            ]
+        params["owner"] = owner
         cur.execute(
             f"""
             SELECT owner, object_name, object_type, status
@@ -83,8 +115,35 @@ def list_objects(conn: Any, schema: Optional[str] = None, object_type: Optional[
 
 def list_tables(conn: Any, schema: Optional[str] = None, include_views: bool = True) -> List[Dict[str, Any]]:
     owner = (schema or current_schema(conn)).upper()
+    use_user_view = _is_self_owner(conn, owner)
     rows: List[Dict[str, Any]] = []
     with conn.cursor() as cur:
+        if use_user_view:
+            cur.execute(
+                """
+                SELECT t.table_name, t.num_rows, c.comments
+                  FROM user_tables t
+                  LEFT JOIN user_tab_comments c
+                    ON c.table_name = t.table_name AND c.table_type = 'TABLE'
+                 ORDER BY t.table_name
+                """
+            )
+            for r in cur.fetchall():
+                rows.append({"schema": owner, "name": r[0], "type": "TABLE", "numRows": r[1], "comments": r[2] or ""})
+            if include_views:
+                cur.execute(
+                    """
+                    SELECT v.view_name, c.comments
+                      FROM user_views v
+                      LEFT JOIN user_tab_comments c
+                        ON c.table_name = v.view_name AND c.table_type = 'VIEW'
+                     ORDER BY v.view_name
+                    """
+                )
+                for r in cur.fetchall():
+                    rows.append({"schema": owner, "name": r[0], "type": "VIEW", "numRows": None, "comments": r[1] or ""})
+            return rows
+
         cur.execute(
             """
             SELECT t.owner, t.table_name, t.num_rows, c.comments
@@ -130,30 +189,36 @@ def list_tables(conn: Any, schema: Optional[str] = None, include_views: bool = T
 def list_columns(conn: Any, table_name: str, schema: Optional[str] = None) -> List[Dict[str, Any]]:
     owner = (schema or current_schema(conn)).upper()
     tbl = table_name.upper()
+    use_user_view = _is_self_owner(conn, owner)
+    prefix = "user" if use_user_view else "all"
+    owner_clause = "" if use_user_view else "c.owner = :owner AND "
+    tc_owner_clause = "" if use_user_view else "tc.owner = :owner AND "
+    params: Dict[str, Any] = {"tbl": tbl} if use_user_view else {"owner": owner, "tbl": tbl}
     with conn.cursor() as cur:
         cur.execute(
-            """
+            f"""
             WITH pk_cols AS (
                 SELECT cc.column_name
-                  FROM all_constraints c
-                  JOIN all_cons_columns cc
-                    ON c.owner = cc.owner AND c.constraint_name = cc.constraint_name
-                 WHERE c.owner = :owner AND c.table_name = :tbl AND c.constraint_type = 'P'
+                  FROM {prefix}_constraints c
+                  JOIN {prefix}_cons_columns cc
+                    ON c.constraint_name = cc.constraint_name
+                   {"" if use_user_view else "AND c.owner = cc.owner"}
+                 WHERE {owner_clause}c.table_name = :tbl AND c.constraint_type = 'P'
             ),
             fk_cols AS (
                 SELECT cc.column_name,
-                       rc.owner AS ref_owner,
                        rc.table_name AS ref_table,
                        rcc.column_name AS ref_column
-                  FROM all_constraints c
-                  JOIN all_cons_columns cc
-                    ON c.owner = cc.owner AND c.constraint_name = cc.constraint_name
+                  FROM {prefix}_constraints c
+                  JOIN {prefix}_cons_columns cc
+                    ON c.constraint_name = cc.constraint_name
+                   {"" if use_user_view else "AND c.owner = cc.owner"}
                   JOIN all_constraints rc
                     ON c.r_owner = rc.owner AND c.r_constraint_name = rc.constraint_name
                   JOIN all_cons_columns rcc
                     ON rc.owner = rcc.owner AND rc.constraint_name = rcc.constraint_name
                    AND cc.position = rcc.position
-                 WHERE c.owner = :owner AND c.table_name = :tbl AND c.constraint_type = 'R'
+                 WHERE {owner_clause}c.table_name = :tbl AND c.constraint_type = 'R'
             )
             SELECT tc.column_id,
                    tc.column_name,
@@ -166,15 +231,16 @@ def list_columns(conn: Any, table_name: str, schema: Optional[str] = None) -> Li
                    fk.ref_table,
                    fk.ref_column,
                    cm.comments
-              FROM all_tab_columns tc
+              FROM {prefix}_tab_columns tc
               LEFT JOIN pk_cols pk ON pk.column_name = tc.column_name
               LEFT JOIN fk_cols fk ON fk.column_name = tc.column_name
-              LEFT JOIN all_col_comments cm
-                ON cm.owner = tc.owner AND cm.table_name = tc.table_name AND cm.column_name = tc.column_name
-             WHERE tc.owner = :owner AND tc.table_name = :tbl
+              LEFT JOIN {prefix}_col_comments cm
+                ON cm.table_name = tc.table_name AND cm.column_name = tc.column_name
+               {"" if use_user_view else "AND cm.owner = tc.owner"}
+             WHERE {tc_owner_clause}tc.table_name = :tbl
              ORDER BY tc.column_id
             """,
-            {"owner": owner, "tbl": tbl},
+            params,
         )
         cols: List[Dict[str, Any]] = []
         for r in cur.fetchall():

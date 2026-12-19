@@ -53,8 +53,8 @@ M.defaults = {
     super_harness = true,
   },
   ui = {
-    explorer = "auto", -- "auto" | "neo-tree" | "builtin"
-    picker = "auto",   -- "auto" | "telescope" | "snacks" | "select"
+    explorer = "auto", -- "auto" (neo-tree if installed, else async built-in) | "neo-tree" | "builtin"
+    picker = "auto",   -- "auto" (snacks.picker -> telescope -> vim.ui.select) | "snacks" | "telescope" | "select"
     tree = { position = "left", width = 36 },
     results = { position = "bottom", height = 0.35 },
     border = "rounded",
@@ -70,6 +70,8 @@ M.defaults = {
   keymaps = {
     enabled = true,
     prefix = "<leader>Q",
+    open_ide = "<leader>Qi",
+    open_hub = "<leader>Q?",
     toggle_tree = "<leader>Qo",
     worksheet_new = "<leader>Qn",
     pick_connection = "<leader>Qa",

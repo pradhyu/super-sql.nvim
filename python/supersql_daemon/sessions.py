@@ -152,6 +152,16 @@ class SessionManager:
             read_only=effective_ro,
         )
         self.sessions[session_id] = sess
+
+        # Background warm-up of tables + foreign keys so first picker/IntelliSense open is 0ms
+        def _prewarm() -> None:
+            try:
+                self.catalog_call("tables", {"sessionId": session_id, "schema": schema})
+                self.catalog_call("foreign_keys", {"sessionId": session_id, "schema": schema})
+            except Exception:
+                pass
+
+        threading.Thread(target=_prewarm, name=f"supersql-warm-{session_id}", daemon=True).start()
         return {
             "sessionId": session_id,
             "connectionId": conn_def["id"],

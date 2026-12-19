@@ -260,6 +260,7 @@ function Connection:connect(opts, cb)
     state.sessions[sess.id] = sess
     self.session = sess
     self.is_connected = true
+    require("super_sql.core.cache").prewarm_session(sess)
     state.emit("SuperSqlConnectionStatus", { connection = self, status = "opened" })
     if cb then cb(nil, sess) end
     return sess, nil

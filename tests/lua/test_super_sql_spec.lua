@@ -215,7 +215,46 @@ test("6. Virtual Grid formatting & column aggregates", function()
   assert_eq(agg.avg, 150, "avg")
 end)
 
-test("7. Live stdio JSON-RPC roundtrip with real bin/supersql-daemon process", function()
+test("7. Lua L1 cache coalescing & async blink.cmp provider", function()
+  local cache = require("super_sql.core.cache")
+  local blink_src = require("super_sql.lsp.blink_source").new()
+  cache.invalidate()
+
+  local calls = 0
+  rpc.set_mock_handler(function(method)
+    if method == "catalog/tables" then
+      calls = calls + 1
+      return { { schema = "DEV", name = "ORDERS", type = "TABLE", numRows = 42, comments = "Orders" } }
+    elseif method == "sql/prepare" then
+      return { tables = { { schema = "DEV", table = "ORDERS", alias = "o" } } }
+    elseif method == "catalog/columns" then
+      return { { name = "ORDER_ID", dataType = "NUMBER", displayType = "NUMBER(12)", isPk = true } }
+    end
+    return {}
+  end)
+
+  local got = 0
+  cache.fetch("k1", "catalog/tables", {}, function(_, d) got = got + #d end)
+  cache.fetch("k1", "catalog/tables", {}, function(_, d) got = got + #d end)
+  assert_eq(calls, 1, "L1 cache hit avoids duplicate RPC")
+  assert_eq(got, 2, "both callers received cached data")
+
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(buf)
+  vim.bo[buf].filetype = "sql"
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "SELECT o. FROM orders o" })
+  state.sessions["sess-blink"] = { id = "sess-blink", connection_id = "c1", schema = "DEV" }
+  state.set_worksheet(buf, { bufnr = buf, session_id = "sess-blink", connection_name = "DEV" })
+  assert_true(blink_src:enabled(), "blink source enabled on attached SQL buffer")
+
+  local completed = nil
+  blink_src:get_completions({ bufnr = buf, line = "SELECT o.", cursor = { 1, 9 }, trigger = { kind = "trigger_character" } }, function(res)
+    completed = res.items
+  end)
+  assert_true(completed ~= nil and #completed == 1 and completed[1].label == "order_id", "blink source returned alias column")
+end)
+
+test("8. Live stdio JSON-RPC roundtrip with real bin/supersql-daemon process", function()
   rpc.set_mock_handler(nil)
   local ping, err = rpc.request_sync("ping", {}, 8000)
   assert_eq(err, nil, "live daemon ping err")

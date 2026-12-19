@@ -95,7 +95,10 @@ class RpcServer:
     ) -> None:
         stream_in = inp or sys.stdin.buffer
         stream_out = out or sys.stdout.buffer
-        ASYNC_METHODS = {"query/execute", "script/execute", "tuning/explain", "sqlcl/execute"}
+        ASYNC_METHODS = {
+            "query/execute", "script/execute", "tuning/explain", "sqlcl/execute",
+            "session/connect", "connections/test",
+        }
         pending_futures = []
         try:
             while True:
@@ -110,7 +113,7 @@ class RpcServer:
                     if req_id is not None:
                         _write_message(stream_out, {"jsonrpc": "2.0", "id": req_id, "result": {"ok": True}}, self._write_lock)
                     break
-                if method in ASYNC_METHODS:
+                if method in ASYNC_METHODS or (isinstance(method, str) and method.startswith("catalog/")):
                     pending_futures.append(self._executor.submit(self._handle_request, msg, stream_out))
                 else:
                     self._handle_request(msg, stream_out)

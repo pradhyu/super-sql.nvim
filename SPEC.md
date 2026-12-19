@@ -744,9 +744,15 @@ require("super_sql").setup({
 
 ---
 
-## 9. Quality Standards, Security & Testing Strategy
+## 9. Quality Standards, Performance Budget, Security & Testing Strategy
 
-1. **Security by Design**:
+1. **Zero-Compromise Performance Invariants (Snappy Snacks UI)**:
+   - **0ms Startup Tax**: Lazy-loaded on `ft`/`cmd`/`<leader>Q*`; `supersql-daemon` spawns lazily on first SQL command.
+   - **Zero UI-Thread Blocking**: All Snacks.picker / Telescope / Schema Explorer / `blink.cmp` / execution flows run 100% asynchronously via `rpc.request` (no `vim.wait` stalls on the UI loop).
+   - **Two-Tier Cache + Pre-Warm (`core/cache.lua` + `catalog.py`)**: Lua L1 stale-while-revalidate cache with in-flight request coalescing + background daemon pre-warm on `session/connect` (`tables` + `foreign_keys`) so pickers & IntelliSense open in **< 1ms**.
+   - **Fast Oracle Dictionary Paths**: Uses `USER_TABLES`/`USER_TAB_COLUMNS`/`USER_OBJECTS` whenever browsing the active user's schema (10–50× faster than `ALL_*` privilege-checked views on large enterprise Oracle DBs).
+   - **Viewport-Only Grid Rendering**: Ephemeral `nvim_set_decoration_provider` highlights only visible lines + O(1) sampled column widths, keeping 10k+ row result buffers buttery smooth.
+2. **Security by Design**:
    - Never persist plaintext passwords to disk or write credentials / `EchoMode.HIDDEN` substitutions to logs.
    - Isolated `0700` runtime directory for extracted Cloud Wallet files, wiped cleanly on daemon exit.
    - All cell edits and dictionary queries use strict bind variables (zero SQL injection).

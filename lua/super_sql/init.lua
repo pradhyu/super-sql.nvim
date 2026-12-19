@@ -389,7 +389,11 @@ function M.command(args)
   local sub = args[1] or "tree"
   local rest = vim.list_slice(args, 2)
 
-  if sub == "tree" then
+  if sub == "ide" then
+    require("super_sql.ui.ide").toggle(rest[1])
+  elseif sub == "hub" then
+    picker.hub()
+  elseif sub == "tree" then
     tree_ui.toggle()
   elseif sub == "bootstrap" then
     bootstrap.bootstrap()
@@ -503,7 +507,9 @@ local function apply_keymaps()
       vim.keymap.set("n", lhs, rhs, { silent = true, desc = "SuperSql: " .. desc })
     end
   end
-  map(km.toggle_tree, function() tree_ui.toggle() end, "Toggle Neo-tree Oracle explorer")
+  map(km.open_ide, function() require("super_sql.ui.ide").toggle() end, "Toggle Snappy SQL IDE workspace")
+  map(km.open_hub, function() picker.hub() end, "Open SuperSql Action Hub (Snacks)")
+  map(km.toggle_tree, function() tree_ui.toggle() end, "Toggle Schema Explorer sidebar")
   map(km.worksheet_new, function() M.new_worksheet() end, "New SQL Worksheet")
   map(km.pick_connection, function() picker.pick_connection() end, "Pick / attach Oracle connection")
   map(km.pick_table, function() picker.pick_table() end, "Pick table / view (Telescope)")
