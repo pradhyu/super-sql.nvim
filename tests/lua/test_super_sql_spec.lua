@@ -317,7 +317,54 @@ test("8. Pure-Lua statement splitter (;-terminated SQL & /-terminated PL/SQL) & 
   assert_eq(vim.trim(marks[1][4].sign_text), "▶", "play sign text")
 end)
 
-test("9. Live stdio JSON-RPC roundtrip with real bin/supersql-daemon process", function()
+test("9. Per-file datasource bindings, Inline collapsible results & .sqlnb Notebook round-trip", function()
+  local file_bindings = require("super_sql.core.file_bindings")
+  local inline_result = require("super_sql.ui.inline_result")
+  local notebook = require("super_sql.core.notebook")
+
+  -- Per-file `-- @connection:` header directive
+  local b1 = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(b1, 0, -1, false, { "SELECT 1 FROM dual;" })
+  file_bindings.write_header_directive(b1, "prod-analytics")
+  assert_eq(file_bindings.parse_header_directive(b1), "prod-analytics", "header directive parsed")
+
+  -- Inline collapsible virtual results
+  local fake_rs = {
+    metadata = function() return { { columnName = "X", jsonColumnName = "X", columnTypeName = "NUMBER" } } end,
+    rows = function() return { { X = 42 } } end,
+    has_next = function() return false end,
+  }
+  local entry = inline_result.set(b1, 1, 1, fake_rs, { elapsed_ms = 5, sql_id = "a5ks9fhw2v9s1" }, nil)
+  assert_true(entry ~= nil and entry.collapsed == false, "inline result expanded initially")
+  assert_true(inline_result.toggle_collapse_at(b1, 1), "toggled collapse")
+  assert_true(entry.collapsed == true, "inline result now collapsed")
+  inline_result.clear(b1)
+  assert_eq(#inline_result.list(b1), 0, "inline results cleared")
+
+  -- Oracle .sqlnb JSON parse -> extract cells -> serialize round-trip
+  local raw_nb = vim.json.encode({
+    cells = {
+      { kind = 1, languageId = "markdown", value = "# Report" },
+      { kind = 2, languageId = "oracle-sql", value = "SELECT 1 FROM dual;" },
+      { kind = 2, languageId = "plsql", value = "BEGIN NULL; END;\n/" },
+    },
+    metadata = { connectionName = "HR_DEV" },
+  })
+  local nb_lines, nb_meta = notebook.parse_sqlnb(raw_nb)
+  assert_eq(nb_meta.connectionName, "HR_DEV", "notebook metadata preserved")
+  local cells = notebook.extract_code_cells(nb_lines)
+  assert_eq(#cells, 2, "two executable SQL/PLSQL cells extracted")
+  assert_eq(cells[1].sql, "SELECT 1 FROM dual;", "cell 1 sql")
+
+  local serialized = notebook.serialize_sqlnb(nb_lines, nb_meta)
+  local decoded = vim.json.decode(serialized)
+  assert_eq(#decoded.cells, 3, "round-trip cell count")
+  assert_eq(decoded.cells[1].kind, 1, "markdown cell kind=1")
+  assert_eq(decoded.cells[2].kind, 2, "sql cell kind=2")
+  assert_eq(decoded.metadata.connectionName, "HR_DEV", "round-trip connectionName")
+end)
+
+test("10. Live stdio JSON-RPC roundtrip with real bin/supersql-daemon process", function()
   rpc.set_mock_handler(nil)
   local ping, err = rpc.request_sync("ping", {}, 8000)
   assert_eq(err, nil, "live daemon ping err")

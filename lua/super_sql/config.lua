@@ -42,6 +42,8 @@ M.defaults = {
     dbms_output = true,
     flash_statement_ms = 220,
     date_format = "YYYY-MM-DD HH24:MI:SS",
+    inline_results = true,  -- render collapsible virtual result right below each executed query
+    inline_max_rows = 10,   -- max rows shown inline before truncating (full set always in bottom grid)
   },
   licensing = {
     diagnostics_pack = false,
@@ -94,6 +96,8 @@ M.defaults = {
     history = "<leader>oh",
     open_datatables = "<leader>od",
     send_to_agent = "<leader>op",
+    toggle_inline_fold = "<leader>oz",
+    toggle_inline_mode = "<leader>ov",
     trigger_intellisense = "<C-Space>",
   },
 }

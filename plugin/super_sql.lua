@@ -5,8 +5,8 @@ vim.g.loaded_super_sql = 1
 
 local SUBCOMMANDS = {
   "attach", "bootstrap", "cancel", "commit", "connect", "connection",
-  "daemon-restart", "datatables", "demo", "erd", "explain", "explain-diff",
-  "history", "hub", "ide", "inspect", "invalid-objects", "pick", "reload", "rollback",
+  "daemon-restart", "datasource", "datatables", "demo", "erd", "explain", "explain-diff",
+  "history", "hub", "ide", "inline", "inspect", "invalid-objects", "notebook", "pick", "reload", "rollback",
   "run", "run-script", "run-sqlcl", "search-source", "send-agent",
   "tree", "vault", "worksheet",
 }
@@ -28,6 +28,10 @@ end, {
       return vim.tbl_filter(function(c) return vim.startswith(c, arg_lead) end, { "status", "unlock", "lock", "rotate-key" })
     elseif sub == "connection" then
       return vim.tbl_filter(function(c) return vim.startswith(c, arg_lead) end, { "add", "import-dbtools" })
+    elseif sub == "inline" then
+      return vim.tbl_filter(function(c) return vim.startswith(c, arg_lead) end, { "toggle", "collapse", "collapse-all", "expand-all", "clear" })
+    elseif sub == "notebook" then
+      return vim.tbl_filter(function(c) return vim.startswith(c, arg_lead) end, { "run-all", "add-sql", "add-md", "demo", "new" })
     end
     return {}
   end,

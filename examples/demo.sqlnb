@@ -1,0 +1,52 @@
+{
+  "cells": [
+    {
+      "kind": 1,
+      "languageId": "markdown",
+      "value": "# Oracle SQL Developer Notebook (`.sqlnb`)\n\nCompatible with **Oracle SQL Developer Extension for VS Code (25.2+)** and **`super-sql.nvim`**.\n\n- Click **`▶`** in the gutter (or press **`<C-CR>`** / **`<leader>or`**) inside any SQL cell to run it and keep its **collapsible result right below the cell**.\n- Press **`<leader>oz`** to collapse/expand the result under a cell, or run **`:SuperSql notebook run-all`** to execute every cell.\n- Press **`<leader>oa`** to switch this notebook's Oracle datasource via **Telescope**.\n- Saving (**`:w`**) writes clean VS Code-compatible `.sqlnb` JSON!"
+    },
+    {
+      "kind": 1,
+      "languageId": "markdown",
+      "value": "## 1. Active Employees & Departments"
+    },
+    {
+      "kind": 2,
+      "languageId": "oracle-sql",
+      "value": "SELECT\n    e.employee_id,\n    e.first_name || ' ' || e.last_name AS full_name,\n    d.department_name,\n    e.job_title,\n    e.salary\nFROM dev_user.employees e\nJOIN dev_user.departments d ON d.department_id = e.department_id\nORDER BY e.salary DESC;"
+    },
+    {
+      "kind": 1,
+      "languageId": "markdown",
+      "value": "## 2. Oracle 23ai Native JSON Skills Extraction"
+    },
+    {
+      "kind": 2,
+      "languageId": "oracle-sql",
+      "value": "SELECT\n    e.employee_id,\n    e.first_name,\n    JSON_VALUE(e.metadata, '$.level')  AS eng_level,\n    JSON_VALUE(e.metadata, '$.remote') AS is_remote\nFROM dev_user.employees e\nWHERE JSON_VALUE(e.metadata, '$.level') IN ('L7', 'L8');"
+    },
+    {
+      "kind": 1,
+      "languageId": "markdown",
+      "value": "## 3. Department Salary Rollup"
+    },
+    {
+      "kind": 2,
+      "languageId": "oracle-sql",
+      "value": "SELECT\n    d.department_name,\n    COUNT(e.employee_id) AS headcount,\n    ROUND(AVG(e.salary), 2) AS avg_salary\nFROM dev_user.departments d\nLEFT JOIN dev_user.employees e ON e.department_id = d.department_id\nGROUP BY d.department_name;"
+    },
+    {
+      "kind": 1,
+      "languageId": "markdown",
+      "value": "## 4. PL/SQL Package Execution (`DBMS_OUTPUT`)"
+    },
+    {
+      "kind": 2,
+      "languageId": "plsql",
+      "value": "DECLARE\n    v_total NUMBER;\nBEGIN\n    v_total := dev_user.order_pkg.get_customer_total(1);\n    DBMS_OUTPUT.PUT_LINE('Customer #1 total = $' || TO_CHAR(v_total, '999,999.00'));\nEND;\n/"
+    }
+  ],
+  "metadata": {
+    "connectionName": "DEMO Oracle 23ai"
+  }
+}

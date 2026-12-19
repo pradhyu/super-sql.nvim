@@ -6,6 +6,8 @@ local bootstrap = require("super_sql.rpc.bootstrap")
 local state = require("super_sql.core.state")
 local safety = require("super_sql.core.safety")
 local statement = require("super_sql.core.statement")
+local file_bindings = require("super_sql.core.file_bindings")
+local notebook = require("super_sql.core.notebook")
 local history = require("super_sql.core.history")
 local virtual_fs = require("super_sql.core.virtual_fs")
 local diagnostics = require("super_sql.lsp.diagnostics")
@@ -14,6 +16,7 @@ local conn_api = require("super_sql.api.connections")
 local ws_api = require("super_sql.api.worksheets")
 local grid = require("super_sql.ui.grid")
 local gutter = require("super_sql.ui.gutter")
+local inline_result = require("super_sql.ui.inline_result")
 local binds_ui = require("super_sql.ui.binds")
 local plan_ui = require("super_sql.ui.plan")
 local statusline = require("super_sql.ui.statusline")
@@ -139,8 +142,13 @@ function M.attach_connection(conn_id, bufnr)
 
   local ws = ws_api.Worksheet.new(bufnr)
   ws:attach(sess)
+  file_bindings.bind_file(bufnr, sess.connection_id, sess.connection_name)
   intellisense.attach_buffer(bufnr)
-  gutter.attach(bufnr)
+  if notebook.is_notebook_buf(bufnr) then
+    notebook.attach_buffer(bufnr)
+  else
+    gutter.attach(bufnr)
+  end
   update_worksheet_winbar(bufnr)
   return sess
 end
@@ -167,11 +175,20 @@ end
 ---@param sql string
 ---@param bufnr? integer
 ---@param stmt_start_line? integer 0-based start line for gutter status feedback
-function M.run_sql(sql, bufnr, stmt_start_line)
+---@param stmt_end_line? integer 0-based end line for inline collapsible result anchor
+function M.run_sql(sql, bufnr, stmt_start_line, stmt_end_line)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
   local sess, ws = resolve_active_session(bufnr)
   if not sess then
-    vim.notify("No Oracle connection attached. Press <leader>oa to attach.", vim.log.levels.WARN)
+    -- Auto-check per-file remembered datasource or `-- @connection:` directive
+    local remembered = file_bindings.get_for_buffer(bufnr)
+    if remembered then
+      sess = M.attach_connection(remembered, bufnr)
+      ws = state.get_worksheet(bufnr)
+    end
+  end
+  if not sess then
+    vim.notify("No Oracle datasource attached to this file. Press <leader>oa to pick via Telescope.", vim.log.levels.WARN)
     return
   end
 
@@ -221,25 +238,33 @@ function M.run_sql(sql, bufnr, stmt_start_line)
           commandId = "runStatement",
           result = err and { data = nil, error = err } or { data = raw_stmt, error = nil },
         })
+        local anchor_start = stmt_start_line or (prep.statementRange and prep.statementRange.start and prep.statementRange.start.line) or 0
+        local anchor_end = stmt_end_line or (prep.statementRange and prep.statementRange["end"] and prep.statementRange["end"].line) or anchor_start
+        local meta_info = {
+          sql = prep.statementText or sql,
+          elapsed_ms = raw_stmt and raw_stmt.elapsedMs,
+          sql_id = raw_stmt and raw_stmt.statementSqlId,
+          formatted_output = raw_stmt and raw_stmt.formattedOutput,
+          messages = raw_stmt and raw_stmt.response,
+        }
         if err then
           if stmt_start_line ~= nil then
             gutter.set_status(bufnr, stmt_start_line, "error")
           end
-          local start_line = stmt_start_line or (prep.statementRange and prep.statementRange.start and prep.statementRange.start.line) or 0
-          diagnostics.set_execution_error(bufnr, err, start_line)
+          diagnostics.set_execution_error(bufnr, err, anchor_start)
+          if config.get().execution.inline_results then
+            inline_result.set(bufnr, anchor_start, anchor_end, nil, meta_info, err)
+          end
           vim.notify((err.errorCode or "ORA") .. ": " .. (err.message or ""), vim.log.levels.ERROR)
           return
         end
         if stmt_start_line ~= nil then
           gutter.set_status(bufnr, stmt_start_line, "ok")
         end
-        grid.show(rs, {
-          sql = prep.statementText or sql,
-          elapsed_ms = raw_stmt and raw_stmt.elapsedMs,
-          sql_id = raw_stmt and raw_stmt.statementSqlId,
-          formatted_output = raw_stmt and raw_stmt.formattedOutput,
-          messages = raw_stmt and raw_stmt.response,
-        })
+        if config.get().execution.inline_results then
+          inline_result.set(bufnr, anchor_start, anchor_end, rs, meta_info, nil)
+        end
+        grid.show(rs, meta_info)
       end
     )
   end
@@ -251,12 +276,19 @@ function M.run_sql(sql, bufnr, stmt_start_line)
   end
 end
 
---- Run single `;`-terminated SQL statement (or `/` PL/SQL block) under cursor (SQL Developer style).
+--- Run single `;`-terminated SQL statement (or `.sqlnb` notebook cell) under cursor.
 function M.run_statement()
   local bufnr = vim.api.nvim_get_current_buf()
   local sess = resolve_active_session(bufnr)
   if not sess then
+    local remembered = file_bindings.get_for_buffer(bufnr)
+    if remembered then
+      sess = M.attach_connection(remembered, bufnr)
+    end
+  end
+  if not sess then
     picker.pick_connection({
+      force_picker = "telescope",
       on_select = function(conn)
         if M.attach_connection(conn.id, bufnr) then
           M.run_statement()
@@ -267,6 +299,20 @@ function M.run_statement()
   end
 
   local pos = vim.api.nvim_win_get_cursor(0)
+  if notebook.is_notebook_buf(bufnr) then
+    local cell = notebook.cell_at_line(bufnr, pos[1] - 1)
+    if not cell then
+      vim.notify("Place cursor inside a ```sql cell to run", vim.log.levels.WARN)
+      return
+    end
+    flash_range(bufnr, {
+      start = { line = cell.start_line, character = 0 },
+      ["end"] = { line = cell.end_line, character = 0 },
+    })
+    notebook.run_cell(bufnr, cell)
+    return
+  end
+
   local span = statement.at_line(bufnr, pos[1] - 1)
   if not span or not span.text or span.text == "" then
     vim.notify("No SQL statement found under cursor", vim.log.levels.WARN)
@@ -276,7 +322,7 @@ function M.run_statement()
     start = { line = span.start_line, character = span.start_col },
     ["end"] = { line = span.end_line, character = span.end_col },
   })
-  M.run_sql(span.text, bufnr, span.start_line)
+  M.run_sql(span.text, bufnr, span.start_line, span.end_line)
 end
 
 --- Run entire buffer as multi-statement script (auto-routes SQLcl directives when needed).
@@ -417,9 +463,46 @@ function M.command(args)
   elseif sub == "bootstrap" then
     bootstrap.bootstrap()
   elseif sub == "connect" then
-    if rest[1] then M.connect(rest[1]) else picker.pick_connection() end
-  elseif sub == "attach" then
-    if rest[1] then M.attach_connection(rest[1]) else picker.pick_connection() end
+    if rest[1] then M.connect(rest[1]) else picker.pick_connection({ force_picker = "telescope" }) end
+  elseif sub == "attach" or sub == "datasource" then
+    if rest[1] then M.attach_connection(rest[1]) else picker.pick_connection({ force_picker = "telescope" }) end
+  elseif sub == "inline" then
+    local act = rest[1] or "toggle"
+    local b = vim.api.nvim_get_current_buf()
+    if act == "toggle" then
+      local cur = config.get().execution.inline_results
+      config.get().execution.inline_results = not cur
+      vim.notify("SuperSql inline query results: " .. (config.get().execution.inline_results and "ON" or "OFF"), vim.log.levels.INFO)
+    elseif act == "fold" or act == "collapse" then
+      inline_result.toggle_collapse_at(b)
+    elseif act == "collapse-all" then
+      inline_result.set_all_collapsed(b, true)
+    elseif act == "expand-all" then
+      inline_result.set_all_collapsed(b, false)
+    elseif act == "clear" then
+      inline_result.clear(b)
+      vim.notify("Cleared inline results in buffer", vim.log.levels.INFO)
+    end
+  elseif sub == "notebook" then
+    local act = rest[1] or "run-all"
+    if act == "run-all" then
+      notebook.run_all()
+    elseif act == "add-sql" then
+      notebook.add_cell("sql")
+    elseif act == "add-md" then
+      notebook.add_cell("md")
+    elseif act == "demo" then
+      local src = debug.getinfo(1, "S").source
+      if src:sub(1, 1) == "@" then src = src:sub(2) end
+      local root = vim.fn.fnamemodify(src, ":h:h:h")
+      require("super_sql.ui.demo").open_notebook(root .. "/examples/demo.sqlnb")
+    elseif act == "new" then
+      local target = rest[2] or vim.fn.input("New .sqlnb notebook path: ", "query_notebook.sqlnb")
+      if target ~= "" then
+        if not target:match("%.sqlnb$") then target = target .. ".sqlnb" end
+        vim.cmd("edit " .. vim.fn.fnameescape(target))
+      end
+    end
   elseif sub == "worksheet" then
     M.new_worksheet(rest[1])
   elseif sub == "run" then
@@ -543,11 +626,11 @@ local function apply_keymaps()
   map(km.open_hub, function() picker.hub() end, "Open SuperSql Action Hub (Snacks)")
   map(km.toggle_tree, function() tree_ui.toggle() end, "Toggle Schema Explorer sidebar")
   map(km.worksheet_new, function() M.new_worksheet() end, "New SQL Worksheet")
-  map(km.pick_connection, function() picker.pick_connection() end, "Pick / attach Oracle connection")
-  map(km.pick_table, function() picker.pick_table() end, "Pick table / view (Telescope)")
-  map(km.pick_columns, function() picker.pick_columns() end, "Pick columns for active query (Telescope)")
+  map(km.pick_connection, function() picker.pick_connection({ force_picker = "telescope" }) end, "Pick Oracle datasource for file (Telescope)")
+  map(km.pick_table, function() picker.pick_table() end, "Pick table / view (Snacks)")
+  map(km.pick_columns, function() picker.pick_columns() end, "Pick columns for active query")
   map(km.find_object, function() picker.pick_objects() end, "Find schema object")
-  map(km.run_statement, function() M.run_statement() end, "Run SQL statement at cursor")
+  map(km.run_statement, function() M.run_statement() end, "Run SQL statement / notebook cell")
   map(km.run_script, function() M.run_script(false) end, "Run buffer as SQL script")
   map(km.cancel, function() M.command({ "cancel" }) end, "Cancel running query")
   map(km.explain_plan, function() M.explain_plan() end, "Explain Plan")
@@ -556,6 +639,8 @@ local function apply_keymaps()
   map(km.history, function() picker.pick_history() end, "Search SQL history")
   map(km.open_datatables, function() M.command({ "datatables" }) end, "Open results in super-datatables.nvim")
   map(km.send_to_agent, function() M.command({ "send-agent" }) end, "Send SQL context to super-harness.nvim")
+  map(km.toggle_inline_fold, function() inline_result.toggle_collapse_at(vim.api.nvim_get_current_buf()) end, "Collapse / expand inline result under cursor")
+  map(km.toggle_inline_mode, function() M.command({ "inline", "toggle" }) end, "Toggle inline query results ON/OFF")
 end
 
 --- Hot-reload `super-sql.nvim` cleanly without restarting Neovim.
@@ -575,6 +660,7 @@ end
 function M.setup(user_opts)
   config.setup(user_opts)
   virtual_fs.setup()
+  notebook.setup()
   apply_keymaps()
 
   -- Register Telescope extension automatically if Telescope is loaded

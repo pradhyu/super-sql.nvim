@@ -83,12 +83,96 @@ function M.pick_connection(opts)
       return
     end
 
-    local function on_select(conn)
+    local function on_select(conn, run_after)
       if opts.on_select then
         opts.on_select(conn)
         return
       end
-      supersql.attach_connection(conn.id, origin_buf)
+      local sess = supersql.attach_connection(conn.id, origin_buf)
+      if sess and run_after then
+        vim.api.nvim_set_current_win(origin_win)
+        supersql.run_statement()
+      end
+    end
+
+    local prefer_telescope = (opts.force_picker == "telescope") or (not use_snacks() and use_telescope())
+    if prefer_telescope and pcall(require, "telescope.pickers") then
+      local pickers = require("telescope.pickers")
+      local finders = require("telescope.finders")
+      local conf = require("telescope.config").values
+      local actions = require("telescope.actions")
+      local action_state = require("telescope.actions.state")
+      local previewers = require("telescope.previewers")
+
+      pickers.new(opts, {
+        prompt_title = "󰆼 Oracle Datasource for Buffer (<CR> attach, <C-r> attach+run, <C-w> pin @connection, <C-n> worksheet)",
+        finder = finders.new_table({
+          results = conns,
+          entry_maker = function(c)
+            local d = c.def or {}
+            local env = (d.env or "dev"):upper()
+            local dot = c.is_connected and "●" or "○"
+            local folder = (d.folder and d.folder ~= "") and (d.folder .. "/") or ""
+            local target = d.host and (d.host .. ":" .. tostring(d.port or 1521) .. "/" .. (d.service_name or d.sid or "")) or (d.tns_alias or d.dsn or "")
+            local disp = string.format("%s [%s] %s%s (%s@%s)", dot, env, folder, c.name, d.user or "?", target)
+            return { value = c, display = disp, ordinal = disp }
+          end,
+        }),
+        sorter = conf.generic_sorter(opts),
+        previewer = previewers.new_buffer_previewer({
+          title = "Datasource Details",
+          define_preview = function(self, entry)
+            local c = entry.value
+            local d = c.def or {}
+            local target = d.host and (d.host .. ":" .. tostring(d.port or 1521) .. "/" .. (d.service_name or d.sid or "")) or (d.tns_alias or d.dsn or "")
+            vim.bo[self.state.bufnr].filetype = "markdown"
+            vim.api.nvim_buf_set_lines(self.state.bufnr, 0, -1, false, {
+              "# 󰆼 " .. c.name,
+              "",
+              "- **ID**: `" .. c.id .. "`",
+              "- **Status**: " .. (c.is_connected and "● Connected" or "○ Disconnected"),
+              "- **Environment**: `" .. (d.env or "dev"):upper() .. "`" .. (d.read_only and " (READ-ONLY)" or ""),
+              "- **User**: `" .. (d.user or "") .. "`",
+              "- **Target**: `" .. target .. "`",
+              "- **Role**: `" .. (d.role or "DEFAULT") .. "`",
+              "",
+              "## Actions",
+              "- `<CR>`: Attach datasource to this SQL file (remembered per file)",
+              "- `<C-r>`: Attach datasource & immediately run statement under cursor",
+              "- `<C-w>`: Pin `-- @connection: " .. c.id .. "` directive at top of file",
+              "- `<C-n>`: Open new SQL worksheet on this datasource",
+            })
+          end,
+        }),
+        attach_mappings = function(prompt_bufnr, map)
+          actions.select_default:replace(function()
+            local sel = action_state.get_selected_entry()
+            actions.close(prompt_bufnr)
+            if sel then on_select(sel.value, false) end
+          end)
+          map({ "i", "n" }, "<C-r>", function()
+            local sel = action_state.get_selected_entry()
+            actions.close(prompt_bufnr)
+            if sel then on_select(sel.value, true) end
+          end)
+          map({ "i", "n" }, "<C-w>", function()
+            local sel = action_state.get_selected_entry()
+            actions.close(prompt_bufnr)
+            if sel then
+              require("super_sql.core.file_bindings").write_header_directive(origin_buf, sel.value.id)
+              on_select(sel.value, false)
+              vim.notify("Pinned -- @connection: " .. sel.value.id .. " in file", vim.log.levels.INFO)
+            end
+          end)
+          map({ "i", "n" }, "<C-n>", function()
+            local sel = action_state.get_selected_entry()
+            actions.close(prompt_bufnr)
+            if sel then supersql.new_worksheet(sel.value.id) end
+          end)
+          return true
+        end,
+      }):find()
+      return
     end
 
     if use_snacks() then

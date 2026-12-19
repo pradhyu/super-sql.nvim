@@ -392,4 +392,19 @@ function M.open()
   vim.api.nvim_set_current_win(ws_win)
 end
 
+--- Open `examples/demo.sqlnb` with the demo Oracle session attached & run all cells inline!
+function M.open_notebook(nb_path)
+  if not state.sessions["demo-session"] then
+    M.open()
+  end
+  local sess = state.sessions["demo-session"]
+  vim.cmd("tabnew " .. vim.fn.fnameescape(nb_path))
+  local nb_buf = vim.api.nvim_get_current_buf()
+  local ws = ws_api.Worksheet.new(nb_buf)
+  ws:attach(sess)
+  require("super_sql.core.notebook").attach_buffer(nb_buf)
+  vim.wo[vim.api.nvim_get_current_win()].winbar =
+    " %#Title#󰠮 [SQL Notebook .sqlnb] DEMO Oracle 23ai@DEV_USER%* │ ▶ Click/<C-CR>/<leader>or Run Cell │ <leader>oz Fold Result │ <leader>oa Telescope DB"
+end
+
 return M
