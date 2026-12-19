@@ -5,11 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "supersql-daemon"
 version = "0.1.0"
-description = "Dual-engine Oracle Database JSON-RPC daemon for super-sql.nvim"
+description = "Multi-database JSON-RPC daemon (Oracle, PostgreSQL, MySQL, SQLite) for super-sql.nvim"
 requires-python = ">=3.10"
 dependencies = [
     "oracledb>=2.4.0",
     "cryptography>=42.0.0",
+    "psycopg[binary]>=3.2.0",
+    "pymysql>=1.1.0",
 ]
 
 [project.optional-dependencies]

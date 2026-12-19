@@ -108,7 +108,14 @@ function M.connect(conn_id, opts)
     sess, err = target:connect(opts)
   end
 
-  if err and tostring(err.message or ""):find("ORA%-01017") or (err and not opts.password and tostring(err.message or ""):find("password")) then
+  local err_msg = tostring(err and err.message or ""):lower()
+  local needs_pw = err and (
+    err_msg:find("ora%-01017")
+    or err_msg:find("28p01")
+    or err_msg:find("access denied")
+    or (not opts.password and err_msg:find("password"))
+  )
+  if needs_pw and (target.def.dialect or "oracle") ~= "sqlite" then
     local pw = vim.fn.inputsecret(string.format("Password for %s (%s): ", target.name, target.def.user or ""))
     if pw == "" then return nil end
     local save = vim.fn.confirm("Save password encrypted in SuperSql Vault?", "&Yes\n&No", 1) == 1
@@ -120,7 +127,8 @@ function M.connect(conn_id, opts)
     return nil
   end
 
-  vim.notify(string.format("Connected to %s (%s, thin=%s)", sess.connection_name, sess.schema, tostring(sess.thin_mode)), vim.log.levels.INFO)
+  local d_badge = statement.dialect_badge(sess.dialect)
+  vim.notify(string.format("Connected [%s] %s (%s)", d_badge, sess.connection_name, sess.schema ~= "" and sess.schema or sess.server_version), vim.log.levels.INFO)
   return sess
 end
 

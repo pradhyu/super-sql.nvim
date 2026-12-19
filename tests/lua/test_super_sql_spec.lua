@@ -370,11 +370,43 @@ test("10. Live stdio JSON-RPC roundtrip with real bin/supersql-daemon process", 
   assert_eq(err, nil, "live daemon ping err")
   assert_true(ping and ping.ok == true, "live daemon ping ok")
   assert_true(ping.oracledb ~= nil, "oracledb loaded in daemon")
+  assert_true(ping.drivers and ping.drivers.postgres ~= nil, "psycopg loaded in daemon")
+  assert_true(ping.drivers and ping.drivers.mysql ~= nil, "pymysql loaded in daemon")
+  assert_true(ping.drivers and ping.drivers.sqlite ~= nil, "sqlite3 loaded in daemon")
 
   local prep, perr = rpc.request_sync("sql/prepare", { sql = "select * from dual" }, 5000)
   assert_eq(perr, nil, "live prepare err")
   assert_eq(prep.statementSqlId, "a5ks9fhw2v9s1", "live daemon Oracle SQL_ID matches")
   rpc.stop()
+end)
+
+test("11. Multi-database dialect badges & dialect-aware sample SQL generation", function()
+  local statement = require("super_sql.core.statement")
+  assert_eq(statement.dialect_badge("oracle"), "ORA", "oracle badge")
+  assert_eq(statement.dialect_badge("postgres"), "PG", "postgres badge")
+  assert_eq(statement.dialect_badge("mysql"), "MYSQL", "mysql badge")
+  assert_eq(statement.dialect_badge("sqlite"), "SQLITE", "sqlite badge")
+
+  assert_eq(
+    statement.select_sample_sql("oracle", "HR", "EMPLOYEES", 100),
+    "SELECT * FROM HR.EMPLOYEES FETCH FIRST 100 ROWS ONLY",
+    "oracle sample sql"
+  )
+  assert_eq(
+    statement.select_sample_sql("postgres", "public", "employees", 50),
+    "SELECT * FROM public.employees LIMIT 50",
+    "postgres sample sql"
+  )
+  assert_eq(
+    statement.select_sample_sql("mysql", "devdb", "employees", 25),
+    "SELECT * FROM `devdb`.`employees` LIMIT 25",
+    "mysql sample sql"
+  )
+  assert_eq(
+    statement.select_sample_sql("sqlite", "main", "employees", 10),
+    'SELECT * FROM "employees" LIMIT 10',
+    "sqlite sample sql"
+  )
 end)
 
 io.stdout:write(string.format("\nAll %d headless Neovim specs passed!\n", passed))

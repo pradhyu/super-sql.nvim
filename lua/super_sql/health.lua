@@ -30,7 +30,26 @@ function M.check()
 
   local ping, err = rpc.request_sync("ping", {}, 5000)
   if ping and ping.ok then
-    health.ok("supersql-daemon responsive (oracledb=" .. tostring(ping.oracledb) .. ")")
+    local drv = ping.drivers or {}
+    health.ok(string.format(
+      "supersql-daemon responsive (oracle=%s, postgres=%s, mysql=%s, sqlite=%s)",
+      tostring(drv.oracle or ping.oracledb or "missing"),
+      tostring(drv.postgres or "missing"),
+      tostring(drv.mysql or "missing"),
+      tostring(drv.sqlite or "builtin")
+    ))
+    for _, item in ipairs({
+      { key = "oracle", name = "Oracle (python-oracledb)", install = "oracledb" },
+      { key = "postgres", name = "PostgreSQL (psycopg 3)", install = "'psycopg[binary]'" },
+      { key = "mysql", name = "MySQL/MariaDB (pymysql)", install = "pymysql" },
+      { key = "sqlite", name = "SQLite (stdlib sqlite3)", install = "stdlib" },
+    }) do
+      if drv[item.key] then
+        health.ok(string.format("Driver ready: %s v%s", item.name, tostring(drv[item.key])))
+      else
+        health.info(string.format("Optional driver not installed: %s (pip install %s)", item.name, item.install))
+      end
+    end
     if ping.vault then
       health.ok(string.format(
         "Encrypted Vault: %s (%s, unlock=%s, keyring=%s)",
@@ -43,7 +62,7 @@ function M.check()
     if ping.sqlcl then
       health.ok("Secondary Engine (SQLcl) found: " .. tostring(ping.sqlcl))
     else
-      health.info("SQLcl (`sql`) not found — optional secondary engine disabled; python-oracledb Thin Mode active")
+      health.info("SQLcl (`sql`) not found — optional secondary Oracle engine disabled; Python drivers active")
     end
   else
     health.warn("supersql-daemon ping failed: " .. (err and err.message or "unknown"))

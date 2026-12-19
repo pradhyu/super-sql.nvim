@@ -19,5 +19,44 @@ services:
       start_period: 15s
     shm_size: 1g
 
+  postgres:
+    image: postgres:17-alpine
+    container_name: supersql-postgres
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-devdb}"
+      POSTGRES_USER: "${POSTGRES_USER:-dev_user}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-DevPass123!}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dev_user -d devdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  mysql:
+    image: mysql:8.4
+    container_name: supersql-mysql
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-MySqlRoot123!}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-devdb}"
+      MYSQL_USER: "${MYSQL_USER:-dev_user}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-DevPass123!}"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./init-mysql:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "dev_user", "-pDevPass123!"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
 volumes:
   oracle_free_data:
+  postgres_data:
+  mysql_data:

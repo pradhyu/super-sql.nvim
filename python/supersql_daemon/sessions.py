@@ -13,34 +13,14 @@ try:
 except ImportError:  # pragma: no cover
     oracledb = None  # type: ignore
 
-from .auth import build_connect_kwargs, discover_tnsnames
-from .catalog import (
-    CatalogCache,
-    build_erd,
-    current_schema,
-    get_ddl,
-    get_object_errors,
-    get_object_source,
-    list_columns,
-    list_constraints,
-    list_dependencies,
-    list_foreign_keys,
-    list_indexes,
-    list_invalid_objects,
-    list_objects,
-    list_package_members,
-    list_schemas,
-    list_tables,
-    search_source,
-)
+from .auth import discover_tnsnames
+from .catalog import CatalogCache
 from .dbtools_store import ConnectionStore
-from .errors import format_oracle_error
+from .dialects import BaseDialect, available_drivers, get_dialect
 from .executor import (
     OpenCursor,
-    enable_dbms_output,
     execute_script,
     execute_single_statement,
-    explain_plan,
 )
 from .prepare import prepare_sql
 from .sqlcl_bridge import find_sqlcl, run_sqlcl_script
@@ -53,6 +33,8 @@ class LiveSession:
     conn_id: str
     conn_def: Dict[str, Any]
     connection: Any
+    dialect_name: str = "oracle"
+    dialect: BaseDialect = field(default_factory=lambda: get_dialect("oracle"))
     schema: str = ""
     read_only: bool = False
     dirty_txn_count: int = 0
@@ -115,41 +97,37 @@ class SessionManager:
         read_only: Optional[bool] = None,
         dbms_output: bool = True,
     ) -> Dict[str, Any]:
-        if oracledb is None:
-            raise RuntimeError("python-oracledb is not installed in daemon environment.")
         conn_def = self.store.get(conn_id)
         if not conn_def:
             raise KeyError(f"Connection not found: {conn_id}")
 
-        resolved_pw = self._resolve_password(conn_def, password)
-        kwargs = build_connect_kwargs(
+        dialect = get_dialect(conn_def.get("dialect"))
+        resolved_pw = None if dialect.name == "sqlite" else self._resolve_password(conn_def, password)
+        db_conn = dialect.connect(
             conn_def,
             password=resolved_pw,
             wallet_password=wallet_password,
             tns_admin=self.tns_admin,
         )
-        ora_conn = oracledb.connect(**kwargs)
-        if save_password and password:
+        if save_password and password and dialect.name != "sqlite":
             self.vault.set_secret(conn_def["id"], password)
 
         if dbms_output:
-            enable_dbms_output(ora_conn)
+            dialect.enable_output(db_conn)
 
         effective_ro = bool(conn_def.get("read_only")) if read_only is None else bool(read_only)
         if effective_ro:
-            try:
-                with ora_conn.cursor() as cur:
-                    cur.execute("SET TRANSACTION READ ONLY")
-            except Exception:
-                pass
+            dialect.set_read_only(db_conn)
 
-        schema = current_schema(ora_conn)
+        schema = dialect.current_schema(db_conn)
         session_id = uuid.uuid4().hex[:12]
         sess = LiveSession(
             session_id=session_id,
             conn_id=conn_def["id"],
             conn_def=conn_def,
-            connection=ora_conn,
+            connection=db_conn,
+            dialect_name=dialect.name,
+            dialect=dialect,
             schema=schema,
             read_only=effective_ro,
         )
@@ -168,12 +146,13 @@ class SessionManager:
             "sessionId": session_id,
             "connectionId": conn_def["id"],
             "connectionName": conn_def["name"],
+            "dialect": dialect.name,
             "status": "connected",
             "schema": schema,
             "env": conn_def.get("env", "dev"),
             "readOnly": effective_ro,
-            "serverVersion": getattr(ora_conn, "version", ""),
-            "thinMode": bool(getattr(ora_conn, "thin", True)),
+            "serverVersion": dialect.server_version(db_conn),
+            "thinMode": bool(getattr(db_conn, "thin", True)) if dialect.name == "oracle" else False,
         }
 
     def disconnect(self, session_id: str) -> Dict[str, Any]:
@@ -200,24 +179,33 @@ class SessionManager:
         return self.connect(conn_id, password=password, read_only=read_only)
 
     def test_connection(self, conn_def: Dict[str, Any], password: Optional[str] = None) -> Dict[str, Any]:
-        if oracledb is None:
-            return {"ok": False, "error": {"errorCode": "DPY-0000", "message": "python-oracledb not installed"}}
+        dialect = get_dialect(conn_def.get("dialect"))
         t0 = time.perf_counter()
+        conn = None
         try:
-            pw = password if password is not None else self._resolve_password(conn_def)
-            kwargs = build_connect_kwargs(conn_def, password=pw, tns_admin=self.tns_admin)
-            with oracledb.connect(**kwargs) as conn:
-                with conn.cursor() as cur:
-                    cur.execute("SELECT 1 FROM DUAL")
-                    cur.fetchone()
-                return {
-                    "ok": True,
-                    "elapsedMs": int((time.perf_counter() - t0) * 1000),
-                    "serverVersion": getattr(conn, "version", ""),
-                    "thinMode": bool(getattr(conn, "thin", True)),
-                }
+            pw = None if dialect.name == "sqlite" else (password if password is not None else self._resolve_password(conn_def))
+            conn = dialect.connect(conn_def, password=pw, tns_admin=self.tns_admin)
+            cur = conn.cursor()
+            try:
+                cur.execute("SELECT 1 FROM DUAL" if dialect.name == "oracle" else "SELECT 1")
+                cur.fetchone()
+            finally:
+                cur.close()
+            return {
+                "ok": True,
+                "dialect": dialect.name,
+                "elapsedMs": int((time.perf_counter() - t0) * 1000),
+                "serverVersion": dialect.server_version(conn),
+                "thinMode": bool(getattr(conn, "thin", True)) if dialect.name == "oracle" else False,
+            }
         except Exception as exc:
-            return {"ok": False, "error": format_oracle_error(exc)}
+            return {"ok": False, "dialect": dialect.name, "error": dialect.format_error(exc)}
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     def execute_query(self, params: Dict[str, Any]) -> Dict[str, Any]:
         sess = self._get_session(params["sessionId"])
@@ -231,8 +219,15 @@ class SessionManager:
                 page_size=int(params.get("pageSize") or 100),
                 dbms_output=bool(params.get("dbmsOutput", True)),
                 cursors_registry=self.cursors,
+                dialect=sess.dialect,
             )
-            if not res.get("error"):
+            if res.get("error"):
+                if sess.dialect_name == "postgres" and sess.dirty_txn_count == 0:
+                    try:
+                        sess.connection.rollback()
+                    except Exception:
+                        pass
+            else:
                 st = res.get("statementType")
                 if st == "dml":
                     sess.dirty_txn_count += 1
@@ -241,7 +236,7 @@ class SessionManager:
                     if upper.startswith("COMMIT") or upper.startswith("ROLLBACK"):
                         sess.dirty_txn_count = 0
                 elif st == "session-control":
-                    sess.schema = current_schema(sess.connection)
+                    sess.schema = sess.dialect.current_schema(sess.connection)
             res["dirtyTxnCount"] = sess.dirty_txn_count
             return res
 
@@ -257,9 +252,16 @@ class SessionManager:
                 page_size=int(params.get("pageSize") or 100),
                 dbms_output=bool(params.get("dbmsOutput", True)),
                 cursors_registry=self.cursors,
+                dialect=sess.dialect,
             )
             for item in res.get("items", []):
-                if not item.get("error"):
+                if item.get("error"):
+                    if sess.dialect_name == "postgres" and sess.dirty_txn_count == 0:
+                        try:
+                            sess.connection.rollback()
+                        except Exception:
+                            pass
+                else:
                     if item.get("statementType") == "dml":
                         sess.dirty_txn_count += 1
                     elif item.get("statementType") == "transaction-control":
@@ -270,7 +272,7 @@ class SessionManager:
     def cancel(self, session_id: str) -> Dict[str, Any]:
         sess = self._get_session(session_id)
         try:
-            sess.connection.cancel()
+            sess.dialect.cancel(sess.connection)
             return {"cancelled": True}
         except Exception as exc:
             return {"cancelled": False, "error": str(exc)}
@@ -309,11 +311,7 @@ class SessionManager:
     def explain(self, session_id: str, sql: str, fmt: Optional[str] = None) -> Dict[str, Any]:
         sess = self._get_session(session_id)
         with sess.lock:
-            return explain_plan(
-                sess.connection,
-                sql,
-                format_opts=fmt or "ALLSTATS LAST +OUTLINE +PREDICATE +ALIAS",
-            )
+            return sess.dialect.explain_plan(sess.connection, sql, fmt)
 
     def compile_object(
         self,
@@ -330,8 +328,9 @@ class SessionManager:
                 session_id=sess.session_id,
                 sql=source,
                 dbms_output=True,
+                dialect=sess.dialect,
             )
-            errors = get_object_errors(sess.connection, object_name, object_type, schema or sess.schema)
+            errors = sess.dialect.get_errors(sess.connection, object_name, object_type, schema or sess.schema)
             self.cache.clear(f"{sess.conn_id}:")
             return {"execution": res, "diagnostics": errors}
 
@@ -349,40 +348,41 @@ class SessionManager:
             if hit is not None:
                 return hit
 
+        d = sess.dialect
         with sess.lock:
             if method == "schemas":
-                val = list_schemas(sess.connection)
+                val = d.list_schemas(sess.connection)
             elif method == "tables":
-                val = list_tables(sess.connection, schema, bool(params.get("includeViews", True)))
+                val = d.list_tables(sess.connection, schema, bool(params.get("includeViews", True)))
             elif method == "objects":
-                val = list_objects(sess.connection, schema, params.get("objectType"))
+                val = d.list_objects(sess.connection, schema, params.get("objectType"))
             elif method == "columns":
-                val = list_columns(sess.connection, params["table"], schema)
+                val = d.list_columns(sess.connection, params["table"], schema)
             elif method == "constraints":
-                val = list_constraints(sess.connection, params["table"], schema)
+                val = d.list_constraints(sess.connection, params["table"], schema)
             elif method == "indexes":
-                val = list_indexes(sess.connection, params["table"], schema)
+                val = d.list_indexes(sess.connection, params["table"], schema)
             elif method == "foreign_keys":
-                val = list_foreign_keys(sess.connection, schema)
+                val = d.list_foreign_keys(sess.connection, schema)
             elif method == "ddl":
-                val = {"ddl": get_ddl(sess.connection, params["objectType"], params["objectName"], schema)}
+                val = {"ddl": d.get_ddl(sess.connection, params["objectType"], params["objectName"], schema)}
             elif method == "source":
                 val = {
-                    "source": get_object_source(sess.connection, params["objectType"], params["objectName"], schema),
-                    "diagnostics": get_object_errors(sess.connection, params["objectName"], params["objectType"], schema),
+                    "source": d.get_source(sess.connection, params["objectType"], params["objectName"], schema),
+                    "diagnostics": d.get_errors(sess.connection, params["objectName"], params["objectType"], schema),
                 }
             elif method == "errors":
-                val = get_object_errors(sess.connection, params.get("objectName"), params.get("objectType"), schema)
+                val = d.get_errors(sess.connection, params.get("objectName"), params.get("objectType"), schema)
             elif method == "invalid_objects":
-                val = list_invalid_objects(sess.connection, schema)
+                val = d.list_invalid_objects(sess.connection, schema)
             elif method == "search_source":
-                val = search_source(sess.connection, params["pattern"], schema, int(params.get("limit", 200)))
+                val = d.search_source(sess.connection, params["pattern"], schema, int(params.get("limit", 200)))
             elif method == "dependencies":
-                val = list_dependencies(sess.connection, params["objectName"], schema)
+                val = d.list_dependencies(sess.connection, params["objectName"], schema)
             elif method == "erd":
-                val = build_erd(sess.connection, params.get("table"), schema)
+                val = d.build_erd(sess.connection, params.get("table"), schema)
             elif method == "package_members":
-                val = list_package_members(sess.connection, params["packageName"], schema)
+                val = d.list_package_members(sess.connection, params["packageName"], schema)
             else:
                 raise ValueError(f"Unknown catalog method: {method}")
 
@@ -393,9 +393,11 @@ class SessionManager:
     def dispatch(self, method: str, params: Optional[Dict[str, Any]] = None) -> Any:
         p = params or {}
         if method == "ping":
+            drivers = available_drivers()
             return {
                 "ok": True,
-                "oracledb": getattr(oracledb, "__version__", None),
+                "oracledb": drivers.get("oracle"),
+                "drivers": drivers,
                 "sqlcl": find_sqlcl(self.config.get("engine", {}).get("sqlcl", {}).get("bin", "sql")),
                 "vault": self.vault.status(),
             }
@@ -471,6 +473,7 @@ class SessionManager:
                     "sessionId": s.session_id,
                     "connectionId": s.conn_id,
                     "connectionName": s.conn_def.get("name"),
+                    "dialect": s.dialect_name,
                     "schema": s.schema,
                     "env": s.conn_def.get("env", "dev"),
                     "readOnly": s.read_only,

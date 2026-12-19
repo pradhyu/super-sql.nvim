@@ -4,6 +4,7 @@
 
 local config = require("super_sql.config")
 local cache = require("super_sql.core.cache")
+local statement = require("super_sql.core.statement")
 local rpc = require("super_sql.rpc.client")
 local conn_api = require("super_sql.api.connections")
 local grid = require("super_sql.ui.grid")
@@ -117,12 +118,14 @@ function M.open_table(sess, schema, table_name, obj_type, initial_tab)
     end
   end
 
+  local sample_sql = statement.select_sample_sql(sess.dialect, schema, table_name, 100)
+
   local function render_inline_data(rs, elapsed_ms)
     state_tab.last_rs = rs
     local table_lines = grid.format_table(rs, { elapsed_ms = elapsed_ms }, { border_style = state_tab.border_style })
     local header = {
-      string.format("-- SELECT * FROM %s.%s FETCH FIRST 100 ROWS ONLY  (%dms, %d rows)  │  [gA]ASCII/UI  [G]Full Interactive Grid",
-        schema, table_name, elapsed_ms or 0, #(rs and rs:rows() or {})),
+      string.format("-- %s  (%dms, %d rows)  │  [gA]ASCII/UI  [G]Full Interactive Grid",
+        sample_sql, elapsed_ms or 0, #(rs and rs:rows() or {})),
       "",
     }
     local body = vim.list_extend(header, table_lines)
@@ -164,13 +167,12 @@ function M.open_table(sess, schema, table_name, obj_type, initial_tab)
       end)
 
     elseif tab_id == "data" then
-      local sql = string.format("SELECT * FROM %s.%s FETCH FIRST 100 ROWS ONLY", schema, table_name)
-      sess:execute_query({ sql = sql }, { pageSize = 100, dbmsOutput = false }, function(err, rs, raw)
+      sess:execute_query({ sql = sample_sql }, { pageSize = 100, dbmsOutput = false }, function(err, rs, raw)
         if err or not rs then
           set_content({
             "Failed to fetch table data:",
             "",
-            (err and ((err.errorCode or "ORA") .. ": " .. (err.message or ""))) or "No rows returned",
+            (err and ((err.errorCode or "ERR") .. ": " .. (err.message or ""))) or "No rows returned",
           }, "markdown")
           return
         end
@@ -351,7 +353,7 @@ function M.open_table(sess, schema, table_name, obj_type, initial_tab)
     if rs then
       grid.show(rs, { title = schema .. "." .. table_name })
     else
-      require("super_sql").run_sql(string.format("SELECT * FROM %s.%s FETCH FIRST 100 ROWS ONLY", schema, table_name))
+      require("super_sql").run_sql(sample_sql)
     end
   end)
 

@@ -1,32 +1,64 @@
---- Interactive connection wizard & encrypted vault password save flow.
+--- Interactive multi-database connection wizard (Oracle, PostgreSQL, MySQL, SQLite) & encrypted vault password save.
 
 local rpc = require("super_sql.rpc.client")
 local state = require("super_sql.core.state")
 
 local M = {}
 
-function M.add_connection_wizard(cb)
-  local name = vim.fn.input("Connection name (e.g. local-oracle23): ")
+local DIALECT_DEFAULTS = {
+  oracle = { label = "Oracle Database", port = "1521", user = "dev_user", db_prompt = "Service Name [FREEPDB1]: ", db_default = "FREEPDB1" },
+  postgres = { label = "PostgreSQL", port = "5432", user = "dev_user", db_prompt = "Database [devdb]: ", db_default = "devdb" },
+  mysql = { label = "MySQL / MariaDB", port = "3306", user = "dev_user", db_prompt = "Database [devdb]: ", db_default = "devdb" },
+  sqlite = { label = "SQLite (Local File / :memory:)", port = nil, user = nil, db_prompt = "SQLite file path (or :memory:) [:memory:]: ", db_default = ":memory:" },
+}
+
+local function run_wizard_for_dialect(dialect, cb)
+  local spec = DIALECT_DEFAULTS[dialect] or DIALECT_DEFAULTS.oracle
+  local example = dialect == "oracle" and "local-oracle23"
+    or (dialect == "postgres" and "local-postgres"
+      or (dialect == "mysql" and "local-mysql" or "local-sqlite"))
+  local name = vim.fn.input(string.format("[%s] Connection name (e.g. %s): ", spec.label, example))
   if name == "" then return end
-  local host = vim.fn.input("Host [localhost]: ", "localhost")
-  local port = tonumber(vim.fn.input("Port [1521]: ", "1521")) or 1521
-  local service = vim.fn.input("Service Name [FREEPDB1]: ", "FREEPDB1")
-  local user = vim.fn.input("Username [dev_user]: ", "dev_user")
-  local env = vim.fn.input("Environment (dev/staging/prod) [dev]: ", "dev")
-  local folder = vim.fn.input("Folder (optional): ", "")
-  local password = vim.fn.inputsecret("Password (saved encrypted in vault; empty to prompt on connect): ")
 
   local conn_def = {
     name = name,
-    type = "basic",
-    host = host,
-    port = port,
-    service_name = service,
-    user = user,
-    env = env ~= "" and env or "dev",
-    folder = folder,
-    read_only = (env == "prod"),
+    dialect = dialect,
+    env = "dev",
+    folder = "",
+    read_only = false,
   }
+
+  local password = ""
+  if dialect == "sqlite" then
+    local db_file = vim.fn.input(spec.db_prompt, spec.db_default)
+    conn_def.type = "file"
+    conn_def.database = db_file ~= "" and db_file or ":memory:"
+    local env = vim.fn.input("Environment (dev/staging/prod) [dev]: ", "dev")
+    conn_def.env = env ~= "" and env or "dev"
+    conn_def.folder = vim.fn.input("Folder (optional): ", "")
+    conn_def.read_only = (conn_def.env == "prod")
+  else
+    local host = vim.fn.input("Host [localhost]: ", "localhost")
+    local port = tonumber(vim.fn.input("Port [" .. spec.port .. "]: ", spec.port)) or tonumber(spec.port)
+    local db_val = vim.fn.input(spec.db_prompt, spec.db_default)
+    local user = vim.fn.input("Username [" .. spec.user .. "]: ", spec.user)
+    local env = vim.fn.input("Environment (dev/staging/prod) [dev]: ", "dev")
+    local folder = vim.fn.input("Folder (optional): ", "")
+    password = vim.fn.inputsecret("Password (saved encrypted in vault; empty to prompt on connect): ")
+
+    conn_def.type = "basic"
+    conn_def.host = host ~= "" and host or "localhost"
+    conn_def.port = port
+    conn_def.user = user
+    conn_def.env = env ~= "" and env or "dev"
+    conn_def.folder = folder
+    conn_def.read_only = (conn_def.env == "prod")
+    if dialect == "oracle" then
+      conn_def.service_name = db_val ~= "" and db_val or spec.db_default
+    else
+      conn_def.database = db_val ~= "" and db_val or spec.db_default
+    end
+  end
 
   local saved, err = rpc.request_sync("connections/upsert", {
     connection = conn_def,
@@ -37,8 +69,32 @@ function M.add_connection_wizard(cb)
     return
   end
   state.emit("SuperSqlConnectionStatus", { connection = saved, status = "added" })
-  vim.notify("Saved Oracle connection '" .. saved.name .. "'" .. (password ~= "" and " (password encrypted in vault)" or ""), vim.log.levels.INFO)
+  vim.notify(
+    string.format(
+      "Saved %s connection '%s'%s",
+      spec.label,
+      saved.name,
+      password ~= "" and " (password encrypted in vault)" or ""
+    ),
+    vim.log.levels.INFO
+  )
   if cb then cb(saved) end
+end
+
+function M.add_connection_wizard(cb)
+  local choices = {
+    { id = "oracle",   label = "󰆼  Oracle Database (Thin / Thick / Wallet / TNS)" },
+    { id = "postgres", label = "🐘  PostgreSQL (psycopg 3)" },
+    { id = "mysql",    label = "🐬  MySQL / MariaDB (PyMySQL)" },
+    { id = "sqlite",   label = "🪶  SQLite (Local file or :memory:)" },
+  }
+  vim.ui.select(choices, {
+    prompt = "Select Database Engine:",
+    format_item = function(item) return item.label end,
+  }, function(choice)
+    if not choice then return end
+    run_wizard_for_dialect(choice.id, cb)
+  end)
 end
 
 return M

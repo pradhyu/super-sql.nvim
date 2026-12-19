@@ -5,6 +5,7 @@ local config = require("super_sql.config")
 local rpc = require("super_sql.rpc.client")
 local cache = require("super_sql.core.cache")
 local state = require("super_sql.core.state")
+local statement = require("super_sql.core.statement")
 local virtual_fs = require("super_sql.core.virtual_fs")
 local highlights = require("super_sql.ui.highlights")
 local inspector = require("super_sql.ui.inspector")
@@ -75,7 +76,7 @@ local function render()
     drawer.row_hls[#lines] = spans
   end
 
-  push({ { " 󰆼 Oracle Explorer ", "SuperSqlNavTitle" }, { "  [?]Help", "SuperSqlNavHint" } }, nil)
+  push({ { " 󰆼 SQL Explorer ", "SuperSqlNavTitle" }, { "  [?]Help", "SuperSqlNavHint" } }, nil)
   push({ { " [b]Browse [g]Data [m/RClick]Menu [q]Close", "SuperSqlNavHint" } }, nil)
   push({ { string.rep("─", 42), "SuperSqlNavRule" } }, nil)
 
@@ -91,7 +92,8 @@ local function render()
     local dot_hl = c.isConnected and "SuperSqlNavDotOn" or "SuperSqlNavDotOff"
     local env_l = (c.env or "dev"):lower()
     local env_hl = env_l == "prod" and "SuperSqlNavEnvProd" or (env_l == "staging" and "SuperSqlNavEnvStage" or "SuperSqlNavEnvDev")
-    local env_tag = "[" .. env_l:upper() .. (c.read_only and "-RO" or "") .. "] "
+    local d_badge = statement.dialect_badge(c.dialect)
+    local env_tag = "[" .. d_badge .. ":" .. env_l:upper() .. (c.read_only and "-RO" or "") .. "] "
 
     push({
       { arrow, "SuperSqlNavHint" },
@@ -242,7 +244,8 @@ end
 local function query_table_node(node)
   if not node or node.kind ~= "table" then return end
   focus_target_win()
-  require("super_sql").run_sql(string.format("SELECT * FROM %s.%s FETCH FIRST 100 ROWS ONLY", node.item.schema, node.item.name))
+  local sql = statement.select_sample_sql(node.sess and node.sess.dialect, node.item.schema, node.item.name, 100)
+  require("super_sql").run_sql(sql)
 end
 
 local function insert_select_for_table(node)
@@ -250,7 +253,9 @@ local function insert_select_for_table(node)
   local ckey = (node.sess.connection_id or node.sess.id) .. ":cols:" .. node.item.schema .. ":" .. node.item.name
   cache.fetch(ckey, "catalog/columns", { sessionId = node.sess.id, schema = node.item.schema, table = node.item.name }, function(_, cols)
     local names = vim.tbl_map(function(c) return "    " .. c.name:lower() end, cols or {})
-    local sql = "SELECT\n" .. table.concat(names, ",\n") .. "\nFROM " .. node.item.schema:lower() .. "." .. node.item.name:lower() .. "\nFETCH FIRST 50 ROWS ONLY;"
+    local dialect = node.sess and node.sess.dialect or "oracle"
+    local tbl_ref = dialect == "sqlite" and node.item.name:lower() or (node.item.schema:lower() .. "." .. node.item.name:lower())
+    local sql = "SELECT\n" .. table.concat(names, ",\n") .. "\nFROM " .. tbl_ref .. "\n" .. statement.limit_clause(dialect, 50) .. ";"
     insert_lines_to_target(sql)
   end)
 end

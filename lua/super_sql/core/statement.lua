@@ -232,4 +232,52 @@ function M.at_line(bufnr, row_0based)
   return best_prev or spans[1], spans
 end
 
+--- Short uppercase badge for a database dialect (`ORA`, `PG`, `MYSQL`, `SQLITE`).
+---@param dialect? string
+---@return string
+function M.dialect_badge(dialect)
+  local d = tostring(dialect or "oracle"):lower()
+  if d == "postgres" or d == "postgresql" or d == "pg" then return "PG" end
+  if d == "mysql" or d == "mariadb" then return "MYSQL" end
+  if d == "sqlite" or d == "sqlite3" then return "SQLITE" end
+  return "ORA"
+end
+
+--- Dialect-aware row-limit clause (`FETCH FIRST N ROWS ONLY` on Oracle, `LIMIT N` on PG/MySQL/SQLite).
+---@param dialect? string
+---@param limit? integer
+---@return string
+function M.limit_clause(dialect, limit)
+  limit = tonumber(limit) or 100
+  local d = tostring(dialect or "oracle"):lower()
+  if d == "oracle" then
+    return string.format("FETCH FIRST %d ROWS ONLY", limit)
+  end
+  return string.format("LIMIT %d", limit)
+end
+
+--- Dialect-aware `SELECT *` sample query for a table/view.
+---@param dialect? string
+---@param schema? string
+---@param table_name string
+---@param limit? integer
+---@return string
+function M.select_sample_sql(dialect, schema, table_name, limit)
+  limit = tonumber(limit) or 100
+  local d = tostring(dialect or "oracle"):lower()
+  local target
+  if d == "sqlite" or d == "sqlite3" then
+    target = string.format('"%s"', tostring(table_name):gsub('"', '""'))
+  elseif d == "mysql" or d == "mariadb" then
+    if schema and schema ~= "" then
+      target = string.format("`%s`.`%s`", schema, table_name)
+    else
+      target = string.format("`%s`", table_name)
+    end
+  else
+    target = (schema and schema ~= "") and (schema .. "." .. table_name) or table_name
+  end
+  return string.format("SELECT * FROM %s %s", target, M.limit_clause(d, limit))
+end
+
 return M

@@ -9,6 +9,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .dialects.base import normalize_dialect_name
+
 
 def _default_store_path() -> Path:
     xdg = os.environ.get("XDG_DATA_HOME")
@@ -49,13 +51,16 @@ class ConnectionStore:
     def _sanitize(self, conn: Dict[str, Any]) -> Dict[str, Any]:
         """Strip any accidental plaintext password fields before persisting."""
         clean = {k: v for k, v in conn.items() if k not in ("password", "wallet_password")}
-        clean.setdefault("id", _slugify(clean.get("name", "oracle")))
+        dialect = normalize_dialect_name(clean.get("dialect"))
+        clean["dialect"] = dialect
+        clean.setdefault("id", _slugify(clean.get("name", dialect)))
         clean.setdefault("name", clean["id"])
-        clean.setdefault("type", "basic")
+        clean.setdefault("type", "file" if dialect == "sqlite" else "basic")
         clean.setdefault("env", "dev")
         clean.setdefault("read_only", False)
         clean.setdefault("folder", "")
-        clean.setdefault("role", "DEFAULT")
+        if dialect == "oracle":
+            clean.setdefault("role", "DEFAULT")
         return clean
 
     def save(self) -> None:

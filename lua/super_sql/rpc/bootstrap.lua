@@ -27,16 +27,16 @@ function M.bootstrap(cb)
 
   local cmd
   if vim.fn.executable("uv") == 1 then
-    cmd = { "sh", "-c", string.format("uv venv %q && uv pip install --python %q oracledb cryptography", venv, py) }
+    cmd = { "sh", "-c", string.format("uv venv %q && uv pip install --python %q oracledb cryptography 'psycopg[binary]' pymysql", venv, py) }
   else
     cmd = {
       "sh",
       "-c",
-      string.format("python3 -m venv %q && %q -m pip install --upgrade pip oracledb cryptography", venv, py),
+      string.format("python3 -m venv %q && %q -m pip install --upgrade pip oracledb cryptography 'psycopg[binary]' pymysql", venv, py),
     }
   end
 
-  vim.notify("super-sql.nvim: bootstrapping Python daemon venv (oracledb + cryptography)...", vim.log.levels.INFO)
+  vim.notify("super-sql.nvim: bootstrapping Python daemon venv (oracledb + psycopg + pymysql + cryptography)...", vim.log.levels.INFO)
   vim.system(cmd, { text = true }, function(res)
     vim.schedule(function()
       if res.code == 0 then

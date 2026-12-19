@@ -5,6 +5,7 @@ local config = require("super_sql.config")
 local rpc = require("super_sql.rpc.client")
 local cache = require("super_sql.core.cache")
 local state = require("super_sql.core.state")
+local statement = require("super_sql.core.statement")
 local history = require("super_sql.core.history")
 local virtual_fs = require("super_sql.core.virtual_fs")
 
@@ -105,16 +106,25 @@ function M.pick_connection(opts)
       local previewers = require("telescope.previewers")
 
       pickers.new(opts, {
-        prompt_title = "󰆼 Oracle Datasource for Buffer (<CR> attach, <C-r> attach+run, <C-w> pin @connection, <C-n> worksheet)",
+        prompt_title = "󰆼 SQL Datasource for Buffer (<CR> attach, <C-r> attach+run, <C-w> pin @connection, <C-n> worksheet)",
         finder = finders.new_table({
           results = conns,
           entry_maker = function(c)
             local d = c.def or {}
             local env = (d.env or "dev"):upper()
+            local d_badge = statement.dialect_badge(d.dialect)
             local dot = c.is_connected and "●" or "○"
             local folder = (d.folder and d.folder ~= "") and (d.folder .. "/") or ""
-            local target = d.host and (d.host .. ":" .. tostring(d.port or 1521) .. "/" .. (d.service_name or d.sid or "")) or (d.tns_alias or d.dsn or "")
-            local disp = string.format("%s [%s] %s%s (%s@%s)", dot, env, folder, c.name, d.user or "?", target)
+            local target
+            if (d.dialect or "oracle") == "sqlite" then
+              target = d.database or d.file or ":memory:"
+            elseif d.host then
+              target = d.host .. ":" .. tostring(d.port or 1521) .. "/" .. (d.database or d.service_name or d.sid or "")
+            else
+              target = d.tns_alias or d.dsn or ""
+            end
+            local user_pfx = (d.user and d.user ~= "") and (d.user .. "@") or ""
+            local disp = string.format("%s [%s:%s] %s%s (%s%s)", dot, d_badge, env, folder, c.name, user_pfx, target)
             return { value = c, display = disp, ordinal = disp }
           end,
         }),
@@ -124,17 +134,20 @@ function M.pick_connection(opts)
           define_preview = function(self, entry)
             local c = entry.value
             local d = c.def or {}
-            local target = d.host and (d.host .. ":" .. tostring(d.port or 1521) .. "/" .. (d.service_name or d.sid or "")) or (d.tns_alias or d.dsn or "")
+            local d_badge = statement.dialect_badge(d.dialect)
+            local target = (d.dialect == "sqlite")
+              and (d.database or d.file or ":memory:")
+              or (d.host and (d.host .. ":" .. tostring(d.port or 1521) .. "/" .. (d.database or d.service_name or d.sid or "")) or (d.tns_alias or d.dsn or ""))
             vim.bo[self.state.bufnr].filetype = "markdown"
             vim.api.nvim_buf_set_lines(self.state.bufnr, 0, -1, false, {
               "# 󰆼 " .. c.name,
               "",
               "- **ID**: `" .. c.id .. "`",
+              "- **Engine**: `" .. d_badge .. "` (`" .. (d.dialect or "oracle") .. "`)",
               "- **Status**: " .. (c.is_connected and "● Connected" or "○ Disconnected"),
               "- **Environment**: `" .. (d.env or "dev"):upper() .. "`" .. (d.read_only and " (READ-ONLY)" or ""),
               "- **User**: `" .. (d.user or "") .. "`",
               "- **Target**: `" .. target .. "`",
-              "- **Role**: `" .. (d.role or "DEFAULT") .. "`",
               "",
               "## Actions",
               "- `<CR>`: Attach datasource to this SQL file (remembered per file)",
@@ -180,23 +193,27 @@ function M.pick_connection(opts)
       for _, c in ipairs(conns) do
         local d = c.def or {}
         local env = (d.env or "dev"):upper()
+        local d_badge = statement.dialect_badge(d.dialect)
         local dot = c.is_connected and "●" or "○"
         local folder = (d.folder and d.folder ~= "") and (d.folder .. "/") or ""
-        local target = d.host and (d.host .. ":" .. tostring(d.port or 1521) .. "/" .. (d.service_name or d.sid or "")) or (d.tns_alias or d.dsn or "")
+        local target = (d.dialect == "sqlite")
+          and (d.database or d.file or ":memory:")
+          or (d.host and (d.host .. ":" .. tostring(d.port or 1521) .. "/" .. (d.database or d.service_name or d.sid or "")) or (d.tns_alias or d.dsn or ""))
+        local user_pfx = (d.user and d.user ~= "") and (d.user .. "@") or ""
         table.insert(items, {
-          text = string.format("%s [%s] %s%s (%s@%s)", dot, env, folder, c.name, d.user or "?", target),
+          text = string.format("%s [%s:%s] %s%s (%s%s)", dot, d_badge, env, folder, c.name, user_pfx, target),
           conn = c,
           preview = {
             text = table.concat({
               "# " .. c.name,
               "",
               "- **ID**: `" .. c.id .. "`",
+              "- **Engine**: `" .. d_badge .. "` (`" .. (d.dialect or "oracle") .. "`)",
               "- **Status**: " .. (c.is_connected and "● Connected" or "○ Disconnected"),
               "- **Environment**: `" .. env .. "`" .. (d.read_only and " (READ-ONLY)" or ""),
               "- **Type**: `" .. (d.type or "basic") .. "`",
               "- **User**: `" .. (d.user or "") .. "`",
               "- **Target**: `" .. target .. "`",
-              "- **Role**: `" .. (d.role or "DEFAULT") .. "`",
               "",
               "Keys: `<CR>` Attach/Connect  |  `<C-n>` New Worksheet  |  `<C-a>` Add Connection",
             }, "\n"),
@@ -206,7 +223,7 @@ function M.pick_connection(opts)
       end
 
       require("snacks").picker.pick({
-        title = "󰆼 Oracle Connections (<CR> attach, <C-n> worksheet)",
+        title = "󰆼 SQL Connections (<CR> attach, <C-n> worksheet)",
         items = items,
         format = "text",
         preview = "preview",
@@ -566,7 +583,7 @@ function M.pick_table(opts)
           query_grid = function(p, item)
             p:close()
             if item and item.tbl then
-              require("super_sql").run_sql(string.format("SELECT * FROM %s.%s FETCH FIRST 100 ROWS ONLY", item.tbl.schema, item.tbl.name))
+              require("super_sql").run_sql(statement.select_sample_sql(sess.dialect, item.tbl.schema, item.tbl.name, 100))
             end
           end,
           insert_select = function(p, item)
@@ -576,7 +593,7 @@ function M.pick_table(opts)
             local col_key = (sess.connection_id or sess.id) .. ":cols:" .. t.schema .. ":" .. t.name
             cache.fetch(col_key, "catalog/columns", { sessionId = sess.id, schema = t.schema, table = t.name }, function(_, cols)
               local names = vim.tbl_map(function(c) return "    " .. c.name:lower() end, cols or {})
-              local sql = "SELECT\n" .. table.concat(names, ",\n") .. "\nFROM " .. t.name:lower() .. "\nFETCH FIRST 50 ROWS ONLY;"
+              local sql = "SELECT\n" .. table.concat(names, ",\n") .. "\nFROM " .. t.name:lower() .. "\n" .. statement.limit_clause(sess.dialect, 50) .. ";"
               insert_lines_below(sql, origin_win)
             end)
           end,
@@ -631,7 +648,7 @@ function M.pick_table(opts)
           map({ "i", "n" }, "<C-g>", function()
             local sel = action_state.get_selected_entry()
             actions.close(prompt_bufnr)
-            if sel then require("super_sql").run_sql(string.format("SELECT * FROM %s.%s FETCH FIRST 100 ROWS ONLY", sel.value.schema, sel.value.name)) end
+            if sel then require("super_sql").run_sql(statement.select_sample_sql(sess.dialect, sel.value.schema, sel.value.name, 100)) end
           end)
           return true
         end,
@@ -665,7 +682,7 @@ function M.pick_objects()
     objects = objects or {}
     local function open_obj(o)
       if o.type == "TABLE" then
-        require("super_sql").run_sql(string.format("SELECT * FROM %s.%s FETCH FIRST 100 ROWS ONLY", o.schema, o.name))
+        require("super_sql").run_sql(statement.select_sample_sql(sess.dialect, o.schema, o.name, 100))
       else
         virtual_fs.open(sess.id, o.schema, o.type, o.name)
       end

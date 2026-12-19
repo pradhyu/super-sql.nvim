@@ -56,7 +56,9 @@ M.query_table = function(tree_state)
   local e = node.extra
   if e.node_kind == "table_or_view" then
     vim.cmd("wincmd p")
-    require("super_sql").run_sql(string.format("SELECT * FROM %s.%s FETCH FIRST 100 ROWS ONLY", e.schema, e.object_name))
+    local sess = e.session_id and require("super_sql.core.state").sessions[e.session_id] or nil
+    local sql = require("super_sql.core.statement").select_sample_sql(sess and sess.dialect, e.schema, e.object_name, 100)
+    require("super_sql").run_sql(sql)
   end
 end
 

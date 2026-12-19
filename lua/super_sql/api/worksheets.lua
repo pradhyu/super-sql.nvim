@@ -32,6 +32,7 @@ function Worksheet:attach(session)
     session_id = session.id,
     connection_id = session.connection_id,
     connection_name = session.connection_name,
+    dialect = session.dialect or "oracle",
     env = session.env,
     read_only = session.read_only,
     schema = session.schema,

@@ -47,6 +47,27 @@ def _serialize_cell(value: Any) -> Any:
     return str(value)
 
 
+_PG_TYPE_OIDS = {
+    16: "BOOLEAN",
+    20: "BIGINT",
+    21: "SMALLINT",
+    23: "INTEGER",
+    25: "TEXT",
+    114: "JSON",
+    700: "REAL",
+    701: "DOUBLE",
+    1042: "CHAR",
+    1043: "VARCHAR",
+    1082: "DATE",
+    1083: "TIME",
+    1114: "TIMESTAMP",
+    1184: "TIMESTAMPTZ",
+    1700: "NUMERIC",
+    2950: "UUID",
+    3802: "JSONB",
+}
+
+
 def _describe_metadata(description: Optional[Sequence[Any]]) -> List[Dict[str, Any]]:
     if not description:
         return []
@@ -58,8 +79,13 @@ def _describe_metadata(description: Optional[Sequence[Any]]) -> List[Dict[str, A
         seen_names[col_name] = count + 1
         json_name = col_name if count == 0 else f"{col_name}_{count}"
 
-        raw_type = col.type if hasattr(col, "type") else col[1]
-        type_name = getattr(raw_type, "name", str(raw_type)).replace("DB_TYPE_", "")
+        raw_type = col.type if hasattr(col, "type") else (col.type_code if hasattr(col, "type_code") else col[1])
+        if raw_type is None:
+            type_name = "TEXT"
+        elif isinstance(raw_type, int):
+            type_name = _PG_TYPE_OIDS.get(raw_type, f"TYPE_{raw_type}")
+        else:
+            type_name = getattr(raw_type, "name", str(raw_type)).replace("DB_TYPE_", "")
         precision = col.precision if hasattr(col, "precision") else (col[4] if len(col) > 4 else None)
         scale = col.scale if hasattr(col, "scale") else (col[5] if len(col) > 5 else None)
         null_ok = col.null_ok if hasattr(col, "null_ok") else (col[6] if len(col) > 6 else True)
@@ -70,7 +96,7 @@ def _describe_metadata(description: Optional[Sequence[Any]]) -> List[Dict[str, A
             "columnTypeName": type_name,
             "precision": precision,
             "scale": scale,
-            "isNullable": bool(null_ok),
+            "isNullable": True if null_ok is None else bool(null_ok),
         })
     return meta
 
@@ -334,8 +360,10 @@ def execute_single_statement(
     page_size: int = 100,
     dbms_output: bool = True,
     cursors_registry: Optional[Dict[str, OpenCursor]] = None,
+    dialect: Optional[Any] = None,
 ) -> Dict[str, Any]:
-    """Execute one Oracle SQL/PLSQL statement and return `SqlStatementResponse`."""
+    """Execute one SQL/PLSQL statement on any dialect and return `SqlStatementResponse`."""
+    dialect_name = getattr(dialect, "name", "oracle")
     effective_sql = apply_substitutions(sql, substitutions or {})
     stmt_type = classify_statement(effective_sql)
     format_hint = extract_magic_format_hint(effective_sql)
@@ -345,37 +373,49 @@ def execute_single_statement(
         "statementId": 1,
         "statementType": stmt_type,
         "statementText": effective_sql,
+        "dialect": dialect_name,
         "response": [],
     }
-    if stmt_type == "query":
+    if stmt_type == "query" and dialect_name == "oracle":
         resp["statementSqlId"] = compute_oracle_sql_id(effective_sql)
     if format_hint:
         resp["formatHint"] = format_hint
 
     cur = conn.cursor()
-    cur.arraysize = max(50, min(int(page_size), 1000))
-    bind_params: Dict[str, Any] = {}
+    try:
+        cur.arraysize = max(50, min(int(page_size), 1000))
+    except Exception:
+        pass
+    bind_params: Any = {}
     out_vars: List[tuple[Dict[str, Any], Any]] = []
 
     try:
-        for b in binds or []:
-            name = b["name"]
-            dtype = (b.get("dataType") or "VARCHAR2").upper()
-            mode = (b.get("mode") or "IN").upper()
-            ora_type = _bind_oracledb_type(dtype)
-            if mode in ("OUT", "INOUT", "RETURNING") or dtype in ("REFCURSOR", "SYS_REFCURSOR"):
-                var = cur.var(ora_type)
-                if mode == "INOUT" and b.get("value") not in (None, ""):
-                    var.setvalue(0, _coerce_bind_value(b.get("value"), dtype))
-                bind_params[name] = var
-                out_vars.append((b, var))
-            else:
-                bind_params[name] = _coerce_bind_value(b.get("value"), dtype)
+        exec_sql = effective_sql
+        if dialect_name == "oracle":
+            for b in binds or []:
+                name = b["name"]
+                dtype = (b.get("dataType") or "VARCHAR2").upper()
+                mode = (b.get("mode") or "IN").upper()
+                ora_type = _bind_oracledb_type(dtype)
+                if mode in ("OUT", "INOUT", "RETURNING") or dtype in ("REFCURSOR", "SYS_REFCURSOR"):
+                    var = cur.var(ora_type)
+                    if mode == "INOUT" and b.get("value") not in (None, ""):
+                        var.setvalue(0, _coerce_bind_value(b.get("value"), dtype))
+                    bind_params[name] = var
+                    out_vars.append((b, var))
+                else:
+                    bind_params[name] = _coerce_bind_value(b.get("value"), dtype)
+        elif binds:
+            coerced_binds = [
+                {**b, "value": _coerce_bind_value(b.get("value"), b.get("dataType") or "VARCHAR2")}
+                for b in binds
+            ]
+            exec_sql, bind_params = dialect.prepare_exec(effective_sql, coerced_binds)
 
         if bind_params:
-            cur.execute(effective_sql, bind_params)
+            cur.execute(exec_sql, bind_params)
         else:
-            cur.execute(effective_sql)
+            cur.execute(exec_sql)
 
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
         resp["elapsedMs"] = elapsed_ms
@@ -449,7 +489,7 @@ def execute_single_statement(
             cur.close()
 
         if dbms_output:
-            out_lines = fetch_dbms_output(conn)
+            out_lines = dialect.fetch_output(conn) if dialect is not None else fetch_dbms_output(conn)
             if out_lines:
                 resp["response"].extend(out_lines)
         return resp
@@ -459,7 +499,11 @@ def execute_single_statement(
         except Exception:
             pass
         resp["elapsedMs"] = int((time.perf_counter() - t0) * 1000)
-        resp["error"] = format_oracle_error(exc, effective_sql)
+        resp["error"] = (
+            dialect.format_error(exc, effective_sql)
+            if dialect is not None
+            else format_oracle_error(exc, effective_sql)
+        )
         return resp
 
 
@@ -472,6 +516,7 @@ def execute_script(
     page_size: int = 100,
     dbms_output: bool = True,
     cursors_registry: Optional[Dict[str, OpenCursor]] = None,
+    dialect: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Execute a multi-statement SQL script, returning `SqlScriptResponse`."""
     spans = split_statements(script)
@@ -486,6 +531,7 @@ def execute_script(
             page_size=page_size,
             dbms_output=dbms_output,
             cursors_registry=cursors_registry,
+            dialect=dialect,
         )
         res["statementId"] = idx
         res["statementPos"] = {"startLine": sp.start_line + 1, "endLine": sp.end_line + 1}

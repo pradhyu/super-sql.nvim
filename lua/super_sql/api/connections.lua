@@ -85,6 +85,7 @@ function ConnectionSession.new(meta)
     id = meta.sessionId,
     connection_id = meta.connectionId,
     connection_name = meta.connectionName,
+    dialect = meta.dialect or "oracle",
     schema = meta.schema or "",
     env = meta.env or "dev",
     read_only = meta.readOnly == true,

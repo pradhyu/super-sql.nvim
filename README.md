@@ -1,6 +1,6 @@
 # super-sql.nvim
 
-**Oracle SQL Developer & PL/SQL IDE for Neovim** — built on top of Oracle's official [`oracle/sql-developer-vscode`](https://github.com/oracle/sql-developer-vscode) domain model (`@oracle/sql-developer-api` v25.2.0), powered by a fast **Dual-Engine Daemon** (`python-oracledb` Thin Mode + optional `sqlcl`), and designed around **Snacks UI (`snacks.nvim`)**, **zero-blocking async performance**, and zero-Shift **`<leader>o*`** ergonomics.
+**Multi-Database SQL Developer & PL/SQL IDE for Neovim (Oracle, PostgreSQL, MySQL/MariaDB & SQLite)** — built on top of Oracle's official [`oracle/sql-developer-vscode`](https://github.com/oracle/sql-developer-vscode) domain model (`@oracle/sql-developer-api` v25.2.0), powered by a fast **Pluggable Multi-Database Python Daemon** (`python-oracledb` Thin Mode, `psycopg` 3, `pymysql`, stdlib `sqlite3`, plus optional `sqlcl`), and designed around **Snacks UI (`snacks.nvim`)**, **Telescope**, **zero-blocking async performance**, and zero-Shift **`<leader>o*`** ergonomics.
 
 See [`SPEC.md`](./SPEC.md) for the complete architectural specification.
 
@@ -42,9 +42,12 @@ Zero-lag async fuzzy table picker backed by Lua L1 stale-while-revalidate cachin
 
 ## Key Capabilities
 
-- **Dual-Engine Oracle Backend**:
-  - **Primary (`python-oracledb` Thin Mode)**: Sub-50ms persistent sessions, zero Oracle Instant Client / JVM required, server-side cursor pagination, all 29 Oracle bind types (`OUT`, `SYS_REFCURSOR`, `CLOB`/`BLOB`, `JSON`, `XML`), `DBMS_OUTPUT`, OOB query cancellation, explicit `COMMIT`/`ROLLBACK`, fast `USER_*` dictionary paths, and canonical Oracle 13-char `SQL_ID` computation.
-  - **Secondary (`sqlcl`)**: Optional fallback for SQL*Plus/SQLcl scripting (`@`, `@@`, `SET`, `SPOOL`, `LOAD`, `LIQUIBASE`, `FORMAT`) plus `~/.DBTools/connections.json` import.
+- **Pluggable Multi-Database Backend (Oracle, PostgreSQL, MySQL/MariaDB, SQLite)**:
+  - **Oracle (`python-oracledb` Thin Mode + optional `sqlcl`)**: Sub-50ms persistent sessions, zero Instant Client / JVM required, server-side cursor pagination, all 29 Oracle bind types (`OUT`, `SYS_REFCURSOR`, `CLOB`/`BLOB`, `JSON`, `XML`), `DBMS_OUTPUT`, OOB query cancellation, explicit `COMMIT`/`ROLLBACK`, fast `USER_*` dictionary paths, canonical Oracle 13-char `SQL_ID` computation, and `~/.DBTools/connections.json` import.
+  - **PostgreSQL (`psycopg` 3)**: Full `pg_catalog` / `information_schema` browsing (tables, views, functions/procedures, PK/FK constraints, indexes, reverse-engineered DDL, ERD), `:bind` -> `%(bind)s` safe translation (preserving `::type` casts), `RAISE NOTICE` output capture, `EXPLAIN (VERBOSE, COSTS)`, and `SQLSTATE` error hints.
+  - **MySQL / MariaDB (`pymysql`)**: Full `information_schema` browsing, `SHOW CREATE TABLE/VIEW/PROCEDURE/FUNCTION` DDL, `EXPLAIN FORMAT=TREE`, `:bind` translation, and MySQL error hints.
+  - **SQLite (stdlib `sqlite3`)**: Zero-dependency local file & `:memory:` databases with `PRAGMA` introspection, `sqlite_master` DDL, `EXPLAIN QUERY PLAN`, and `PRAGMA query_only = ON` read-only protection.
+  - **Dialect-Aware UI**: `[ORA:DEV]` / `[PG:DEV]` / `[MYSQL:DEV]` / `[SQLITE:DEV]` badges across the Explorer, Telescope/Snacks datasource pickers, winbar/statusline, interactive `:SuperSql connection add` wizard, and dialect-aware sample queries (`FETCH FIRST N ROWS ONLY` vs `LIMIT N`).
 - **AES-256-GCM Encrypted Password Vault (`secrets.vault.enc`)**:
   - Authenticated encryption (`AES-256-GCM` + `scrypt`, `0600` perms) supporting transparent OS keyring master-key unlock (`keyring_auto` via `secret-tool`/Keychain) or session passphrase with idle auto-lock (`passphrase`), plus `keyring`, `pass`, `op`, and `$ENV_VAR`.
 - **Zero-Compromise Performance**:
@@ -61,7 +64,7 @@ Zero-lag async fuzzy table picker backed by Lua L1 stale-while-revalidate cachin
   - **`blink.cmp`** native async Oracle SQL completion provider (`hybrid` / `on_demand` / `auto`, alias columns & FK-aware `JOIN ... ON`).
   - **`super-datatables.nvim`** (`<leader>od` / `gD`) and **`super-harness.nvim`** (`<leader>op`) integration.
 - **Live `supersql://` Virtual PL/SQL Buffers**: Edit live DB packages/procedures/functions/views and compile on `:w` with `USER_ERRORS` mapped straight to `vim.diagnostic`.
-- **Local Oracle 23ai Free Docker Test Harness & Built-In `:SuperSql demo`**: Try the full UI immediately with `:SuperSql demo`, or boot a seeded Oracle 23ai Free container via [`docker/README.md`](./docker/README.md).
+- **Local Multi-Database Docker Test Stack & Built-In `:SuperSql demo`**: Try the full UI immediately with `:SuperSql demo`, or boot pre-seeded **Oracle 23ai Free**, **PostgreSQL 17**, and **MySQL 8.4** containers via [`docker/README.md`](./docker/README.md).
 
 ---
 
