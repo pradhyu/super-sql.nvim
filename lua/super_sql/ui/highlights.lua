@@ -96,6 +96,26 @@ function M.setup()
     })
   end
 
+  -- Vivid, high-contrast Navigation / Schema Explorer highlights (fixes dim sidebar text)
+  vim.api.nvim_set_hl(0, "SuperSqlNavTitle", { fg = is_light and "#1d4ed8" or "#7aa2f7", bg = header_bg, bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavHint", { fg = is_light and "#374151" or "#a9b1d6" })
+  vim.api.nvim_set_hl(0, "SuperSqlNavRule", { fg = is_light and "#9ca3af" or "#565f89" })
+  vim.api.nvim_set_hl(0, "SuperSqlNavConn", { fg = is_light and "#111827" or "#eceff4", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavDotOn", { fg = is_light and "#15803d" or "#9ece6a", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavDotOff", { fg = is_light and "#b45309" or "#e0af68", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavEnvDev", { fg = is_light and "#15803d" or "#9ece6a", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavEnvStage", { fg = is_light and "#b45309" or "#e0af68", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavEnvProd", { fg = is_light and "#be123c" or "#f7768e", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavCategory", { fg = is_light and "#7e22ce" or "#bb9af7", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavTable", { fg = is_light and "#0369a1" or "#7dcfff", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavView", { fg = is_light and "#0f766e" or "#73daca", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavColumn", { fg = is_light and "#1f2937" or "#e0e6ff" })
+  vim.api.nvim_set_hl(0, "SuperSqlNavType", { fg = is_light and "#c2410c" or "#ff9e64" })
+  vim.api.nvim_set_hl(0, "SuperSqlNavPk", { fg = is_light and "#b45309" or "#e0af68", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavFk", { fg = is_light and "#0e7490" or "#2ac3de", bold = true })
+  vim.api.nvim_set_hl(0, "SuperSqlNavPlsql", { fg = is_light and "#15803d" or "#9ece6a" })
+  vim.api.nvim_set_hl(0, "SuperSqlNavInvalid", { fg = is_light and "#be123c" or "#f7768e", bold = true })
+
   if not M._initialized then
     M._initialized = true
     vim.api.nvim_create_autocmd("ColorScheme", {

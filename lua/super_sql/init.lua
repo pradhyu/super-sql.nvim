@@ -497,6 +497,19 @@ function M.command(args)
     M.invalid_objects()
   elseif sub == "erd" then
     M.show_erd(rest[1])
+  elseif sub == "inspect" then
+    local sess = resolve_active_session()
+    if not sess then
+      vim.notify("Attach a connection first (<leader>oa)", vim.log.levels.WARN)
+    elseif rest[1] then
+      require("super_sql.ui.inspector").open_table(sess, sess.schema, rest[1]:upper(), "TABLE", "columns")
+    else
+      picker.pick_table({
+        on_select = function(t)
+          require("super_sql.ui.inspector").open_table(sess, t.schema, t.name, t.type, "columns")
+        end,
+      })
+    end
   elseif sub == "datatables" then
     if state.active_grid and state.active_grid.rs then
       require("super_sql.integrations.super_datatables").open_result_set(state.active_grid.rs, state.active_grid.meta_info)
