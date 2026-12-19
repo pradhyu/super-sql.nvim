@@ -89,12 +89,13 @@ function M.start()
   state.pending = {}
   state.configured = false
 
-  local job_id = vim.fn.jobstart({ launcher }, {
+  local this_job_id
+  this_job_id = vim.fn.jobstart({ launcher }, {
     rpc = false,
     stdout_buffered = false,
     stderr_buffered = false,
     on_stdout = function(_, data)
-      if not data then
+      if not data or state.job_id ~= this_job_id then
         return
       end
       -- Neovim splits stdout on \n; rejoin cleanly to preserve exact byte lengths.
@@ -113,6 +114,9 @@ function M.start()
       end
     end,
     on_exit = function(_, code)
+      if state.job_id ~= this_job_id then
+        return
+      end
       state.job_id = nil
       state.configured = false
       local pending = state.pending
@@ -125,12 +129,12 @@ function M.start()
     end,
   })
 
-  if job_id <= 0 then
+  if this_job_id <= 0 then
     vim.notify("super-sql.nvim: failed to start supersql-daemon", vim.log.levels.ERROR)
     return false
   end
 
-  state.job_id = job_id
+  state.job_id = this_job_id
   -- Send initial configuration asynchronously
   M.request("configure", config.get(), function()
     state.configured = true

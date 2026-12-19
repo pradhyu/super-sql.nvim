@@ -6,7 +6,7 @@ import io
 import json
 from pathlib import Path
 
-from supersql_daemon.auth import parse_tnsnames
+from supersql_daemon.auth import build_connect_kwargs, parse_tnsnames, resolve_auth_mode
 from supersql_daemon.dbtools_store import ConnectionStore
 from supersql_daemon.errors import format_oracle_error
 from supersql_daemon.executor import format_result_magic
@@ -125,6 +125,11 @@ ORCL_DEV, ORCL_LOCAL =
     imported = store.import_dbtools(dbtools)
     assert len(imported) == 1
     assert imported[0]["name"] == "VSCodeHR"
+
+    kw = build_connect_kwargs({"type": "basic", "host": "localhost", "port": 1521, "service_name": "FREEPDB1", "user": "dev_user", "role": "DEFAULT"}, "secret")
+    assert kw["user"] == "dev_user" and kw["password"] == "secret" and "FREEPDB1" in kw["dsn"]
+    assert resolve_auth_mode("SYSBACKUP") is not None
+    assert resolve_auth_mode("SYSDBA") is not None
 
 
 def test_error_enrichment() -> None:

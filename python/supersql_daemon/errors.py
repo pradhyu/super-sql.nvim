@@ -74,6 +74,10 @@ ORA_CATALOG: Dict[str, tuple[str, str]] = {
         "python-oracledb Thin Mode connection failure (network/socket or auth handshake error).",
         "Check host, port, firewall/SSH tunnel, or wallet mTLS configuration.",
     ),
+    "DPY-6005": (
+        "Cannot connect to Oracle listener — TCP connection refused or host unreachable.",
+        "Ensure Oracle Database is running (e.g. `sudo docker compose -f docker/docker-compose.yml up -d`) and port 1521 is reachable.",
+    ),
 }
 
 ORA_CODE_RE = re.compile(r"\b((?:ORA|PLS|DPY|TNS)-\d{4,5})\b")

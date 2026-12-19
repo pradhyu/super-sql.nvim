@@ -120,12 +120,16 @@ def resolve_auth_mode(role: Optional[str]) -> Optional[int]:
         return None
     mapping = {
         "DEFAULT": None,
-        "SYSDBA": oracledb.AUTH_MODE_SYSDBA,
-        "SYSOPER": oracledb.AUTH_MODE_SYSOPER,
-        "SYSBACKUP": oracledb.AUTH_MODE_SYSBACKUP,
-        "SYSDG": oracledb.AUTH_MODE_SYSDG,
-        "SYSKM": oracledb.AUTH_MODE_SYSKM,
-        "SYSRAC": oracledb.AUTH_MODE_SYSRAC,
+        "SYSDBA": getattr(oracledb, "AUTH_MODE_SYSDBA", None),
+        "SYSOPER": getattr(oracledb, "AUTH_MODE_SYSOPER", None),
+        "SYSASM": getattr(oracledb, "AUTH_MODE_SYSASM", None),
+        "SYSBACKUP": getattr(oracledb, "AUTH_MODE_SYSBKP", getattr(oracledb, "AUTH_MODE_SYSBACKUP", None)),
+        "SYSBKP": getattr(oracledb, "AUTH_MODE_SYSBKP", None),
+        "SYSDG": getattr(oracledb, "AUTH_MODE_SYSDGD", getattr(oracledb, "AUTH_MODE_SYSDG", None)),
+        "SYSDGD": getattr(oracledb, "AUTH_MODE_SYSDGD", None),
+        "SYSKM": getattr(oracledb, "AUTH_MODE_SYSKMT", getattr(oracledb, "AUTH_MODE_SYSKM", None)),
+        "SYSKMT": getattr(oracledb, "AUTH_MODE_SYSKMT", None),
+        "SYSRAC": getattr(oracledb, "AUTH_MODE_SYSRAC", None),
     }
     return mapping.get(role.upper())
 
