@@ -1,0 +1,231 @@
+--- Headless Neovim test suite for super-sql.nvim.
+
+local function assert_eq(actual, expected, msg)
+  if actual ~= expected then
+    error(string.format("ASSERT FAIL (%s): expected=%s actual=%s", msg or "", vim.inspect(expected), vim.inspect(actual)))
+  end
+end
+
+local function assert_true(cond, msg)
+  if not cond then
+    error("ASSERT FAIL: " .. (msg or "expected truthy"))
+  end
+end
+
+local passed = 0
+local function test(name, fn)
+  local ok, err = pcall(fn)
+  if not ok then
+    io.stderr:write("✗ " .. name .. "\n  " .. tostring(err) .. "\n")
+    vim.cmd("cq 1")
+  end
+  passed = passed + 1
+  io.stdout:write("✓ " .. name .. "\n")
+end
+
+local supersql = require("super_sql")
+local rpc = require("super_sql.rpc.client")
+local state = require("super_sql.core.state")
+local safety = require("super_sql.core.safety")
+local virtual_fs = require("super_sql.core.virtual_fs")
+local diagnostics = require("super_sql.lsp.diagnostics")
+local intellisense = require("super_sql.lsp.intellisense")
+local grid = require("super_sql.ui.grid")
+
+supersql.setup({
+  keymaps = { enabled = false },
+  lsp = { intellisense_mode = "hybrid", fk_join_suggestions = true },
+})
+
+test("1. @oracle/sql-developer-api Connections, Session, ResultSet pagination & autocmds", function()
+  local events = {}
+  vim.api.nvim_create_autocmd("User", {
+    pattern = "SuperSqlConnectionStatus",
+    callback = function(ev) table.insert(events, ev.data.status) end,
+  })
+
+  local next_calls = 0
+  rpc.set_mock_handler(function(method, params)
+    if method == "connections/list" then
+      return { { id = "local-23", name = "Local Oracle 23ai", user = "dev_user", host = "localhost", port = 1521, service_name = "FREEPDB1", env = "dev" } }
+    elseif method == "session/connect" then
+      return { sessionId = "sess-1", connectionId = params.connectionId, connectionName = "Local Oracle 23ai", schema = "DEV_USER", env = "dev", readOnly = false, status = "connected", thinMode = true }
+    elseif method == "query/execute" then
+      return {
+        statementId = 1,
+        statementType = "query",
+        statementSqlId = "a5ks9fhw2v9s1",
+        elapsedMs = 7,
+        resultSet = {
+          cursorId = "cur-1",
+          metadata = { { columnName = "ID", jsonColumnName = "ID", columnTypeName = "NUMBER" }, { columnName = "NAME", jsonColumnName = "NAME", columnTypeName = "VARCHAR2" } },
+          items = { { ID = 1, NAME = "Ada" } },
+          hasMore = true,
+          offset = 0,
+          limit = 1,
+          count = 1,
+        },
+      }
+    elseif method == "cursor/next" then
+      next_calls = next_calls + 1
+      return { cursorId = "cur-1", items = { { ID = 2, NAME = "Grace" } }, hasMore = false, offset = 1, limit = 1, count = 1 }
+    elseif method == "session/disconnect" then
+      return { disconnected = true }
+    end
+    return {}
+  end)
+
+  local conns = supersql.api.connections():list()
+  assert_eq(#conns, 1, "one connection")
+  local sess, err = conns[1]:connect()
+  assert_eq(err, nil, "connect err nil")
+  assert_eq(sess.schema, "DEV_USER", "schema")
+
+  local rs, qerr = sess:execute_query({ sql = "SELECT id, name FROM employees" }, { pageSize = 1 })
+  assert_eq(qerr, nil, "query err nil")
+  assert_true(rs:has_next(), "has_next true")
+  assert_eq(#rs:rows(), 1, "first page row count")
+
+  local page2 = rs:next()
+  assert_eq(next_calls, 1, "next rpc called")
+  assert_eq(#page2, 1, "page 2 count")
+  assert_eq(#rs:rows(), 2, "accumulated rows")
+  assert_true(not rs:has_next(), "exhausted")
+
+  local ok_disc = conns[1]:disconnect()
+  assert_true(ok_disc, "disconnected")
+  assert_eq(events[1], "opened", "opened event")
+  assert_eq(events[2], "closed", "closed event")
+end)
+
+test("2. Worksheets API & custom register_command lifecycle events", function()
+  local fired = {}
+  vim.api.nvim_create_autocmd("User", {
+    pattern = { "SuperSqlWillExecuteCommand", "SuperSqlDidExecuteCommand" },
+    callback = function(ev) table.insert(fired, ev.match .. ":" .. ev.data.commandId) end,
+  })
+  local dispose = supersql.api.worksheets():register_command("myCustomCmd", function(ws)
+    return "ran-on-" .. tostring(ws.bufnr)
+  end)
+  local res, err = supersql.api.worksheets():invoke_command("myCustomCmd")
+  assert_eq(err, nil, "custom cmd err")
+  assert_true(vim.startswith(res, "ran-on-"), "custom cmd result")
+  assert_eq(fired[1], "SuperSqlWillExecuteCommand:myCustomCmd", "will event")
+  assert_eq(fired[2], "SuperSqlDidExecuteCommand:myCustomCmd", "did event")
+  dispose()
+end)
+
+test("3. PROD Safety Shield blocks writes on read-only connections", function()
+  local allowed, reason = safety.check_execution(
+    { env = "prod", readOnly = true, connectionName = "PROD_FIN" },
+    { statementType = "dml", statementText = "DELETE FROM orders WHERE id = 1" }
+  )
+  assert_true(not allowed, "dml blocked on read-only")
+  assert_true(reason:find("READ%-ONLY") ~= nil, "reason mentions read-only")
+
+  local q_allowed = safety.check_execution(
+    { env = "prod", readOnly = true, connectionName = "PROD_FIN" },
+    { statementType = "query", statementText = "SELECT 1 FROM dual" }
+  )
+  assert_true(q_allowed, "select allowed on read-only")
+end)
+
+test("4. supersql:// virtual URI builder/parser & diagnostics mapping", function()
+  local uri = virtual_fs.build_uri("sess-9", "dev_user", "PACKAGE BODY", "order_pkg")
+  assert_eq(uri, "supersql://sess-9/DEV_USER/PACKAGE_BODY/ORDER_PKG.pkb", "uri format")
+  local parsed = virtual_fs.parse_uri(uri)
+  assert_eq(parsed.session_id, "sess-9", "parsed session")
+  assert_eq(parsed.object_type, "PACKAGE_BODY", "parsed type")
+  assert_eq(parsed.object_name, "ORDER_PKG", "parsed name")
+
+  local buf = vim.api.nvim_create_buf(false, true)
+  diagnostics.set_execution_error(buf, {
+    errorCode = "ORA-00942",
+    message = "table or view does not exist",
+    cause = "Missing table",
+    action = "Check name",
+    line = 2,
+    column = 15,
+  }, 5)
+  local diags = vim.diagnostic.get(buf, { namespace = diagnostics.ns })
+  assert_eq(#diags, 1, "one diagnostic")
+  assert_eq(diags[1].lnum, 6, "offset line")
+  assert_true(diags[1].message:find("Cause: Missing table") ~= nil, "cause included")
+end)
+
+test("5. Hybrid & On-Demand Schema IntelliSense (alias columns + FK joins)", function()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_set_current_buf(buf)
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "SELECT e. FROM hr.employees e" })
+  state.sessions["sess-lsp"] = { id = "sess-lsp", schema = "HR", connection_name = "DEV" }
+  state.set_worksheet(buf, { bufnr = buf, session_id = "sess-lsp", connection_name = "DEV" })
+
+  rpc.set_mock_handler(function(method)
+    if method == "sql/prepare" then
+      return { tables = { { schema = "HR", table = "EMPLOYEES", alias = "e" } } }
+    elseif method == "catalog/columns" then
+      return {
+        { name = "EMPLOYEE_ID", dataType = "NUMBER", displayType = "NUMBER(8)", isPk = true, nullable = false },
+        { name = "SALARY", dataType = "NUMBER", displayType = "NUMBER(10,2)", isPk = false, nullable = false },
+      }
+    elseif method == "catalog/foreign_keys" then
+      return {
+        { table = "EMPLOYEES", column = "DEPARTMENT_ID", refTable = "DEPARTMENTS", refColumn = "DEPARTMENT_ID" },
+      }
+    end
+    return {}
+  end)
+
+  -- Alias trigger `e.` works in hybrid mode
+  local col_items = intellisense.complete(buf, "SELECT e.", 9, false)
+  assert_eq(#col_items, 2, "alias columns returned")
+  assert_eq(col_items[1].word, "employee_id", "first column")
+
+  -- FK-aware JOIN suggestion works automatically
+  local join_items = intellisense.complete(buf, "SELECT * FROM hr.employees e JOIN ", 34, false)
+  assert_eq(#join_items, 1, "fk join suggested")
+  assert_true(join_items[1].word:find("departments d ON d.department_id = e.department_id") ~= nil, "fk join clause")
+
+  -- Quiet on normal typing in hybrid mode
+  local quiet = intellisense.complete(buf, "SELECT ", 7, false)
+  assert_eq(#quiet, 0, "quiet during normal typing in hybrid mode")
+end)
+
+test("6. Virtual Grid formatting & column aggregates", function()
+  local fake_rs = {
+    metadata = function()
+      return {
+        { columnName = "NAME", jsonColumnName = "NAME", columnTypeName = "VARCHAR2" },
+        { columnName = "SAL", jsonColumnName = "SAL", columnTypeName = "NUMBER" },
+      }
+    end,
+    rows = function()
+      return { { NAME = "Ada", SAL = 100 }, { NAME = "Grace", SAL = 200 }, { NAME = nil, SAL = nil } }
+    end,
+    has_next = function() return false end,
+  }
+  local lines = grid.format_table(fake_rs, {})
+  assert_true(#lines >= 6, "formatted table lines")
+  assert_true(lines[2]:find("NAME") ~= nil and lines[2]:find("SAL") ~= nil, "headers rendered")
+
+  local agg = grid.column_aggregates(fake_rs:rows(), "SAL")
+  assert_eq(agg.count, 3, "count")
+  assert_eq(agg.nulls, 1, "nulls")
+  assert_eq(agg.sum, 300, "sum")
+  assert_eq(agg.avg, 150, "avg")
+end)
+
+test("7. Live stdio JSON-RPC roundtrip with real bin/supersql-daemon process", function()
+  rpc.set_mock_handler(nil)
+  local ping, err = rpc.request_sync("ping", {}, 8000)
+  assert_eq(err, nil, "live daemon ping err")
+  assert_true(ping and ping.ok == true, "live daemon ping ok")
+  assert_true(ping.oracledb ~= nil, "oracledb loaded in daemon")
+
+  local prep, perr = rpc.request_sync("sql/prepare", { sql = "select * from dual" }, 5000)
+  assert_eq(perr, nil, "live prepare err")
+  assert_eq(prep.statementSqlId, "a5ks9fhw2v9s1", "live daemon Oracle SQL_ID matches")
+  rpc.stop()
+end)
+
+io.stdout:write(string.format("\nAll %d headless Neovim specs passed!\n", passed))

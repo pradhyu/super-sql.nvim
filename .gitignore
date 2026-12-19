@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Neovim / logs / local secrets
+.log/
+*.log
+*.swp
+*.swo
+.supersql.local.json
+secrets.vault.enc
+*.wallet.zip
+
+# OS
+.DS_Store
+Thumbs.db

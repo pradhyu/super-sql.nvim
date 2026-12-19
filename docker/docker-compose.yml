@@ -1,0 +1,23 @@
+services:
+  oracle-free:
+    image: gvenzl/oracle-free:23-slim-faststart
+    container_name: supersql-oracle-free
+    ports:
+      - "${ORACLE_PORT:-1521}:1521"
+    environment:
+      ORACLE_PASSWORD: "${ORACLE_SYSTEM_PASSWORD:-OracleTest123!}"
+      APP_USER: "${ORACLE_APP_USER:-dev_user}"
+      APP_USER_PASSWORD: "${ORACLE_APP_PASSWORD:-DevPass123!}"
+    volumes:
+      - oracle_free_data:/opt/oracle/oradata
+      - ./init:/container-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    shm_size: 1g
+
+volumes:
+  oracle_free_data:

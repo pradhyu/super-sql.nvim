@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "supersql-daemon"
+version = "0.1.0"
+description = "Dual-engine Oracle Database JSON-RPC daemon for super-sql.nvim"
+requires-python = ">=3.10"
+dependencies = [
+    "oracledb>=2.4.0",
+    "cryptography>=42.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
