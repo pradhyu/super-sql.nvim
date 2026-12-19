@@ -57,6 +57,12 @@ M.defaults = {
     picker = "auto",   -- "auto" (snacks.picker -> telescope -> vim.ui.select) | "snacks" | "telescope" | "select"
     tree = { position = "left", width = 36 },
     results = { position = "bottom", height = 0.35 },
+    grid = {
+      border_style = "unicode", -- "unicode" | "rounded" | "heavy" | "ascii"
+      rainbow_columns = true,   -- 10-color Rainbow Columns (toggle with `gr`)
+      zebra_rows = true,        -- Zebra Row Banding (toggle with `gz`)
+      heatmap = false,          -- Numeric Quantile Heatmap (toggle with `gm`)
+    },
     border = "rounded",
   },
   lsp = {

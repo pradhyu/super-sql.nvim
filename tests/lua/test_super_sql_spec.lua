@@ -191,7 +191,7 @@ test("5. Hybrid & On-Demand Schema IntelliSense (alias columns + FK joins)", fun
   assert_eq(#quiet, 0, "quiet during normal typing in hybrid mode")
 end)
 
-test("6. Virtual Grid formatting & column aggregates", function()
+test("6. Virtual DataTable Viewer: ASCII/UI borders, filters, sorting, pin/hide, export & aggregates", function()
   local fake_rs = {
     metadata = function()
       return {
@@ -200,13 +200,28 @@ test("6. Virtual Grid formatting & column aggregates", function()
       }
     end,
     rows = function()
-      return { { NAME = "Ada", SAL = 100 }, { NAME = "Grace", SAL = 200 }, { NAME = nil, SAL = nil } }
+      return { { NAME = "Ada", SAL = 100 }, { NAME = "Grace", SAL = 200 }, { NAME = "Alan", SAL = nil } }
     end,
     has_next = function() return false end,
   }
-  local lines = grid.format_table(fake_rs, {})
-  assert_true(#lines >= 6, "formatted table lines")
-  assert_true(lines[2]:find("NAME") ~= nil and lines[2]:find("SAL") ~= nil, "headers rendered")
+  local ui_lines, _, _, ui_layout = grid.format_table(fake_rs, {}, { border_style = "unicode" })
+  assert_true(ui_lines[1]:sub(1, 3) == "┌", "unicode top border")
+  assert_true(ui_layout.col_spans and #ui_layout.col_spans == 2, "byte spans computed")
+
+  local ascii_lines = grid.format_table(fake_rs, {}, { border_style = "ascii", sort = { key = "SAL", dir = "desc" } })
+  assert_true(ascii_lines[1]:sub(1, 1) == "+", "ascii top border")
+  assert_true(ascii_lines[2]:find("SAL ▼") ~= nil, "sort indicator in header")
+
+  local filtered = grid.apply_view(fake_rs:rows(), { filters = { { key = "SAL", op = ">", value = "150" } } })
+  assert_eq(#filtered, 1, "numeric > filter")
+  assert_eq(filtered[1].NAME, "Grace", "filtered row")
+
+  local sorted_desc = grid.apply_view(fake_rs:rows(), { sort = { key = "SAL", dir = "desc" } })
+  assert_eq(sorted_desc[1].NAME, "Grace", "desc max first")
+  assert_eq(sorted_desc[3].NAME, "Alan", "nulls sort last")
+
+  local md = grid.export_text("markdown", { "NAME", "SAL" }, filtered)
+  assert_true(md:find("| Grace | 200 |", 1, true) ~= nil, "markdown export")
 
   local agg = grid.column_aggregates(fake_rs:rows(), "SAL")
   assert_eq(agg.count, 3, "count")
